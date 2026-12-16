@@ -5,15 +5,17 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
 
 - **Loja** (`/`): contagem regressiva, vitrine de bolsas com busca, ordenação e filtro por
   categoria (`/categoria/ID`), página de cada bolsa (`/bolsa/ID`) com galeria, zoom nas fotos,
-  vídeos, variações (cada uma pode ter a própria foto) e carrinho. Não há frete no checkout.
+  vídeos, variações (cada uma pode ter a própria foto), escolha de quantidade e carrinho.
+  **Somente retirada**: o checkout mostra o local e o horário configurados no painel; não há
+  envio nem frete.
 - **Clientes** (`/cadastro`, `/entrar`, `/conta`): o preço só aparece para quem tem conta, e só
-  quem tem conta compra. O CEP preenche o endereço sozinho (consulta ao ViaCEP; se falhar, o
-  cliente digita). Em "Minha conta" o cliente vê os pedidos, o status, o rastreio e a chave PIX,
-  e muda os dados e a senha.
+  quem tem conta compra (nome, WhatsApp, e-mail e senha; sem endereço). Em "Minha conta" o
+  cliente vê os pedidos, o status (aguardando pagamento, pago, pronto para retirada, retirado),
+  o local de retirada e a chave PIX, e muda os dados e a senha.
 - **Painel** (`/painel`): pedidos, produtos (arraste para ordenar a vitrine), categorias,
   clientes (com senha provisória para quem esqueceu a senha), configurações e CSV.
-- **Pedido** (`/painel/pedido?code=...`): itens com lucro, rastreio, endereço para copiar e
-  mensagens prontas que abrem o WhatsApp do cliente.
+- **Pedido** (`/painel/pedido?code=...`): itens com lucro, local de retirada e mensagens prontas
+  que abrem o WhatsApp do cliente (inclusive "pronto para retirada").
 - **Cadastro de produto** (`/painel/produto`): fotos (até 8) e vídeos (até 2) com ordem definida
   arrastando, descrição, categoria, preço de venda e de custo (o custo nunca vai para a loja),
   variações com estoque próprio ou ilimitado e foto por variação.

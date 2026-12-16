@@ -18,13 +18,14 @@ const UPLOADS = path.join(DATA_DIR, 'uploads');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
-const STATUS = ['Aguardando pagamento', 'Pago', 'Enviado', 'Entregue', 'Cancelado'];
+// A loja só trabalha com retirada (não envia).
+const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Cancelado'];
+const PICKUP = 'Retirada no local';
 // Fotos em /img/<id>.<ext> (miniatura em /img/<id>-t.jpg); vídeos em /vid/<id>.<ext>. Tudo na pasta uploads do volume.
 const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
 const THUMB_RE = /^\/img\/([a-f0-9]{32})-t\.jpg$/;
 const MAX_PHOTOS = 8, MAX_VIDEOS = 2;
 const PHOTO_LIMIT = 8 * 1024 * 1024, VIDEO_LIMIT = 60 * 1024 * 1024, THUMB_LIMIT = 1024 * 1024;
-const UFS = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 
 if (!ADMIN_PASSWORD) {
   console.error('Defina a senha do painel: ADMIN_PASSWORD=suasenha node server.js');
@@ -73,10 +74,13 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('stock', 'image', "TEXT NOT NULL DEFAULT ''");          // foto da variação
   add('order_items', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0'); // custo no momento da venda
   add('orders', 'customer_id', 'INTEGER');
-  add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio
+  add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio (pedidos antigos)
+  // Status antigos de envio viram os de retirada.
+  db.exec("UPDATE orders SET status='Pronto para retirada' WHERE status='Enviado'");
+  db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
 }
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '' };
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '' };
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
@@ -210,17 +214,6 @@ function changeStock(code, dir) { // dir -1 devolve, +1 retira
   for (const i of db.prepare('SELECT * FROM order_items WHERE order_code=?').all(code))
     db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE MAX(0,qty-?) END, sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
 }
-// Endereço do cliente: validado aqui, usado no cadastro e no pedido.
-function readAddress(b) {
-  const a = {
-    cep: str(b.cep, 9, true, 'CEP').replace(/\D/g, ''), street: str(b.street, 120, true, 'rua'), number: str(b.number, 20, true, 'número'),
-    complement: str(b.complement, 80, false), district: str(b.district, 80, true, 'bairro'), city: str(b.city, 80, true, 'cidade'), uf: str(b.uf, 2, true, 'UF').toUpperCase(),
-  };
-  if (!/^\d{8}$/.test(a.cep)) bad('CEP inválido');
-  if (!UFS.includes(a.uf)) bad('UF inválida');
-  return a;
-}
-const addressLine = a => `${a.street}, ${a.number}${a.complement ? ' – ' + a.complement : ''} · ${a.district} · ${a.city}/${a.uf}`;
 function readContact(b) {
   const c = { name: str(b.name, 120, true, 'nome'), whatsapp: str(b.whatsapp, 30, true, 'WhatsApp'), email: str(b.email, 120, true, 'e-mail').toLowerCase() };
   if (!/\d{10,}/.test(c.whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
@@ -233,7 +226,7 @@ const routes = {
   'GET /api/store': req => {
     const c = getCfg(), me = getCustomer(req);
     return {
-      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) },
+      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, open: dropOpen(c) },
       me: me ? { name: me.name } : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
     };
@@ -246,7 +239,6 @@ const routes = {
     const cfg = getCfg();
     if (!dropOpen(cfg)) bad('O drop ainda não abriu');
     const pay = b.pay === 'WhatsApp' ? 'WhatsApp' : 'PIX';
-    const addr = readAddress(b);
     const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
@@ -264,22 +256,21 @@ const routes = {
       const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
       const code = newCode();
       db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(code, Date.now(), me.name, me.whatsapp, me.email, addr.cep, addressLine(addr), pay, 0, total, STATUS[0], me.id);
+        .run(code, Date.now(), me.name, me.whatsapp, me.email, '', PICKUP, pay, 0, total, STATUS[0], me.id);
       for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents, l.cost_cents);
-      if (b.saveAddress) db.prepare('UPDATE customers SET cep=?,street=?,number=?,complement=?,district=?,city=?,uf=? WHERE id=?').run(addr.cep, addr.street, addr.number, addr.complement, addr.district, addr.city, addr.uf, me.id);
-      return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp };
+      return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
     });
   },
 
   /* ----- conta do cliente ----- */
   'POST /api/conta/cadastro': async (req, res) => {
     const b = await readJson(req);
-    const c = readContact(b), a = readAddress(b);
+    const c = readContact(b);
     const pw = String(b.password || '');
     if (pw.length < 6) bad('A senha precisa ter pelo menos 6 caracteres');
     if (db.prepare('SELECT 1 FROM customers WHERE email=?').get(c.email)) throw new HttpError(409, 'Já existe uma conta com esse e-mail. Entre com ele.');
-    const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,cep,street,number,complement,district,city,uf,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(c.name, c.whatsapp, c.email, hashPass(pw), a.cep, a.street, a.number, a.complement, a.district, a.city, a.uf, Date.now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,created_at) VALUES(?,?,?,?,?)')
+      .run(c.name, c.whatsapp, c.email, hashPass(pw), Date.now()).lastInsertRowid);
     loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(id));
     return { ok: true };
   },
@@ -296,16 +287,15 @@ const routes = {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
     const cfg = getCfg();
-    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, ...i }) => i) })), pix: cfg.pix, whatsapp: cfg.whatsapp };
+    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, ...i }) => i) })), pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
   },
   'PUT /api/conta': async (req, res) => {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
     const b = await readJson(req);
-    const c = readContact(b), a = readAddress(b);
+    const c = readContact(b);
     if (db.prepare('SELECT 1 FROM customers WHERE email=? AND id<>?').get(c.email, me.id)) bad('Esse e-mail já está em outra conta');
-    db.prepare('UPDATE customers SET name=?,whatsapp=?,email=?,cep=?,street=?,number=?,complement=?,district=?,city=?,uf=? WHERE id=?')
-      .run(c.name, c.whatsapp, c.email, a.cep, a.street, a.number, a.complement, a.district, a.city, a.uf, me.id);
+    db.prepare('UPDATE customers SET name=?,whatsapp=?,email=? WHERE id=?').run(c.name, c.whatsapp, c.email, me.id);
     return { ok: true };
   },
   'PUT /api/conta/senha': async (req, res) => {
@@ -334,7 +324,7 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.cep,c.street,c.number,c.complement,c.district,c.city,c.uf,c.created_at,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.created_at,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
       (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status NOT IN ('Cancelado','Aguardando pagamento')) spent
       FROM customers c ORDER BY c.created_at DESC`).all(),
@@ -483,7 +473,7 @@ const routes = {
 
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
-    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false) };
+    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false), pickup: str(b.pickup, 400, false) };
     if (v.date && isNaN(new Date(v.date))) bad('Data inválida');
     tx(() => { for (const [k, x] of Object.entries(v)) db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, x); });
     return { ok: true };

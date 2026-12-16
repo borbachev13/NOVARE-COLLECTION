@@ -25,40 +25,6 @@ function art(){
 // Capa (miniatura da primeira foto; vídeos não viram capa) ou o desenho.
 function cover(p,cls='',img){const u=safeImg(img)||(p.images||[]).map(safeImg).find(Boolean);return u?`<img class="${cls}" src="${thumb(u)}" alt="${esc(p.name)}" loading="lazy" decoding="async">`:art()}
 
-/* Endereço: campos comuns ao cadastro, à conta e ao checkout. O CEP preenche rua, bairro, cidade e UF. */
-const UFS='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
-function addressFields(a={},prefix='a'){
-  const v=k=>esc(a[k]||'');
-  return `<div class="addr">
-   <label>CEP *<input id="${prefix}Cep" inputmode="numeric" autocomplete="postal-code" maxlength="9" placeholder="00000-000" value="${v('cep').replace(/^(\d{5})(\d{3})$/,'$1-$2')}"></label>
-   <span class="small cepmsg" id="${prefix}CepMsg" aria-live="polite"></span>
-   <label class="wide">Rua *<input id="${prefix}Street" autocomplete="address-line1" maxlength="120" value="${v('street')}"></label>
-   <label>Número *<input id="${prefix}Number" maxlength="20" value="${v('number')}"></label>
-   <label>Complemento<input id="${prefix}Complement" autocomplete="address-line2" maxlength="80" value="${v('complement')}" placeholder="Apto, bloco…"></label>
-   <label>Bairro *<input id="${prefix}District" maxlength="80" value="${v('district')}"></label>
-   <label>Cidade *<input id="${prefix}City" autocomplete="address-level2" maxlength="80" value="${v('city')}"></label>
-   <label>UF *<select id="${prefix}Uf" autocomplete="address-level1"><option value="">--</option>${UFS.map(u=>`<option ${a.uf===u?'selected':''}>${u}</option>`).join('')}</select></label>
-  </div>`;
-}
-function readAddressFields(prefix='a'){
-  const g=k=>$(prefix+k).value.trim();
-  return {cep:g('Cep'),street:g('Street'),number:g('Number'),complement:g('Complement'),district:g('District'),city:g('City'),uf:$(prefix+'Uf').value};
-}
-function wireCep(prefix='a'){
-  const el=$(prefix+'Cep');let last='';
-  el.addEventListener('input',async()=>{
-    let d=el.value.replace(/\D/g,'').slice(0,8);el.value=d.length>5?d.slice(0,5)+'-'+d.slice(5):d;
-    if(d.length!==8||d===last)return;last=d;
-    const msg=$(prefix+'CepMsg');msg.textContent='Buscando endereço…';
-    try{
-      const r=await fetch(`https://viacep.com.br/ws/${d}/json/`);const j=await r.json();
-      if(j.erro)throw 0;
-      const set=(k,v)=>{if(v)$(prefix+k).value=v};
-      set('Street',j.logradouro);set('District',j.bairro);set('City',j.localidade);set('Uf',j.uf);
-      msg.textContent='';$(prefix+(j.logradouro?'Number':'Street')).focus();
-    }catch{msg.textContent='Não achei esse CEP. Preencha o endereço à mão.'}
-  });
-}
 new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
 /* Arrastar para reordenar. Mouse: clicar e arrastar. Dedo: segurar meio segundo e arrastar
    (um toque rápido rola a página normalmente). onDrop recebe os elementos na nova ordem. */

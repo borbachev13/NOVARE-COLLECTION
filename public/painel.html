@@ -54,7 +54,7 @@
     <div id="pCli" hidden>
       <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label></div>
       <p class="note">Se um cliente esquecer a senha, clique em “Senha provisória” e mande a senha gerada para ele pelo WhatsApp. Depois ele pode trocar em “Minha conta”.</p>
-      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Endereço</th><th>Pedidos</th><th>Comprou</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Pedidos</th><th>Comprou</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
     </div>
 
     <div id="pCat" hidden>
@@ -75,6 +75,8 @@
           <label>Chave PIX<input id="cPix" maxlength="120"></label>
           <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
         </div>
+        <label style="margin-top:14px">Local e horário de retirada<textarea id="cPickup" rows="3" maxlength="400" placeholder="Ex.: Rua das Flores, 120 – Centro, São Paulo. Seg a sex, 10h às 18h."></textarea></label>
+        <p class="note">Aparece para o cliente no checkout, na confirmação do pedido e em “Minha conta”. A loja não faz envio.</p>
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
         <div class="bar"><button type="submit">Salvar configurações</button></div>
       </form>
@@ -117,7 +119,7 @@ function renderOrders(){
   const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[o.code,o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)));
   $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(o.code)}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
-   <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div><div class="small">${esc(o.address)} · CEP ${esc(o.cep)}</div></td>
+   <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
    <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay)}</td>
    <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(o.code)}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td></tr>`).join('')
    :`<tr><td colspan="7">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
@@ -141,10 +143,9 @@ function renderClis(){
   const list=S.customers.filter(c=>!q||[c.name,c.email,c.whatsapp].join(' ').toLowerCase().includes(q));
   $('clis').innerHTML=list.length?list.map(c=>{const wa=c.whatsapp.replace(/\D/g,'');return `<tr><td><b>${esc(c.name)}</b><div class="small">desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}</div></td>
    <td>${esc(c.email)}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
-   <td class="small">${esc(c.street)}, ${esc(c.number)}${c.complement?' – '+esc(c.complement):''} · ${esc(c.district)} · ${esc(c.city)}/${esc(c.uf)} · CEP ${esc(c.cep)}</td>
    <td>${c.orders}</td><td>${brl(c.spent)}</td>
    <td><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></td></tr>`}).join('')
-   :`<tr><td colspan="6">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
+   :`<tr><td colspan="5">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
 }
 function renderCats(){
   $('cats').innerHTML=S.categories.length?S.categories.map(c=>{const n=S.products.filter(p=>p.category_id===c.id).length;return `<form class="crow" data-cat="${c.id}">
@@ -154,7 +155,7 @@ function renderCats(){
     <span class="small" style="grid-column:1/-1">${n} ${n===1?'bolsa':'bolsas'}</span></form>`}).join('')
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
-function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+function renderCfg(){const c=S.cfg;$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
 const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
@@ -177,7 +178,7 @@ document.addEventListener('submit',async e=>{
     }
     if(f.id==='cfgForm'){
       const d=$('cDate').value;
-      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value}});
+      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,pickup:$('cPickup').value}});
       toast('Configurações salvas');load();
     }
   }catch(err){if(err.status===401)showLogin(true);toast(err.message)}

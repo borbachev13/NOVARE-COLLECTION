@@ -25,14 +25,11 @@
       <div style="display:grid;gap:20px">
         <section class="card2"><h2>Itens</h2><div style="overflow-x:auto"><table><thead><tr><th>Bolsa</th><th>Qtd.</th><th>Preço</th><th>Subtotal</th><th>Lucro</th></tr></thead><tbody id="items"></tbody></table></div>
           <div class="tot" id="tot"></div></section>
-        <section class="card2"><h2>Envio</h2>
-          <label>Código de rastreio<input id="tracking" maxlength="40" placeholder="Ex.: AB123456789BR" autocomplete="off"></label>
-          <div class="bar"><button id="saveTrack">Salvar rastreio</button><span class="small">O cliente vê o código em “Minha conta”.</span></div>
-        </section>
+        <section class="card2"><h2>Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
+          <p class="small">Quando separar o pedido, mude o status para “Pronto para retirada” e avise o cliente pelo botão do WhatsApp. Depois que ele retirar, marque “Retirado”.</p></section>
       </div>
       <div style="display:grid;gap:20px">
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
-        <section class="card2"><h2>Endereço de entrega</h2><div id="addr" style="white-space:pre-line"></div><button class="ghost" id="copyAddr">Copiar endereço</button></section>
         <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
       </div>
     </div>
@@ -50,7 +47,6 @@ async function load(){
   if(!O){$('loading').textContent='Pedido não encontrado.';return}
   $('loading').hidden=true;$('app').hidden=false;render();
 }
-function addrText(){return `${O.name}\n${O.address.replace(/ · /g,'\n')}\nCEP ${O.cep.replace(/^(\d{5})(\d{3})$/,'$1-$2')}`}
 function render(){
   document.title=`${O.code} · Painel`;
   $('code').textContent=O.code;
@@ -60,16 +56,15 @@ function render(){
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
     <td>${i.cost_cents?brl(i.qty*(i.price_cents-i.cost_cents)):'<span class="small">sem custo</span>'}</td></tr>`).join('');
   $('tot').innerHTML=`<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit)}</span></div>`:''}`;
-  $('tracking').value=O.tracking||'';
+  $('pickup').textContent=O.address&&O.address!=='Retirada no local'?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
   const c=S.customers.find(x=>x.id===O.customer_id);
   const wa=O.whatsapp.replace(/\D/g,'');
   $('cli').innerHTML=`<b>${esc(O.name)}</b><div>${esc(O.whatsapp)}</div><div class="small">${esc(O.email||'')}</div>${c?`<div class="small">${c.orders} ${c.orders===1?'pedido':'pedidos'} · já comprou ${brl(c.spent)}</div>`:''}`;
-  $('addr').textContent=addrText();
   const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');
   const msgs=[
     ['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix&&O.pay==='PIX'?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
     ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${O.code} confirmado. Já estamos separando sua bolsa.`],
-    ['Pedido enviado',`Oi, ${first}! Seu pedido ${O.code} foi enviado.${O.tracking?` Código de rastreio: ${O.tracking}.`:''} Valeu pela compra!`],
+    ['Pronto para retirada',`Oi, ${first}! Seu pedido ${O.code} está pronto para retirada.${S.cfg.pickup?` Local e horário: ${S.cfg.pickup}`:''} É só informar o código do pedido. Valeu pela compra!`],
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${O.code}: `],
   ];
   const num=wa.length<=11?'55'+wa:wa;
@@ -80,8 +75,6 @@ async function patch(body,msg){
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
 }
 $('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
-$('saveTrack').addEventListener('click',()=>patch({tracking:$('tracking').value},'Rastreio salvo'));
-$('copyAddr').addEventListener('click',()=>navigator.clipboard.writeText(addrText()).then(()=>toast('Endereço copiado'),()=>toast('Selecione e copie')));
 load();
 }
 </script>

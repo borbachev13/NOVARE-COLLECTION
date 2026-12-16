@@ -228,3 +228,7 @@ header .hbtn,#cartBtn{white-space:nowrap;flex:none}
 @media(max-width:480px){header .logo{font-size:17px;letter-spacing:0}}
 .varimgs button:first-of-type{width:auto;padding:0 10px;font-size:13px}
 header .btn.ghost.hbtn{color:var(--bg);border-color:var(--bg)}
+/* retirada e quantidade */
+.pickup{background:var(--soft);border-radius:12px;padding:12px 14px;display:grid;gap:4px;white-space:pre-line}
+.qty.big button{min-width:48px;min-height:48px;font-size:20px}
+.qty.big span{min-width:40px;text-align:center;font-weight:700;font-size:20px}

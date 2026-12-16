@@ -55,7 +55,7 @@
       <div><b>Cadastre-se</b>Crie sua conta para ver os preços e comprar.</div>
       <div><b>Escolha</b>Abra a bolsa, veja as fotos e escolha a cor antes que o estoque acabe.</div>
       <div><b>Pague</b>PIX com a chave da loja, ou combine direto no WhatsApp.</div>
-      <div><b>Acompanhe</b>Em “Minha conta” você vê o status e o rastreio de cada pedido.</div>
+      <div><b>Retire</b>Quando o pedido estiver pronto, é só retirar no local combinado. Não fazemos envio.</div>
     </div>
   </div></section>
 </main>
@@ -88,8 +88,6 @@
         <label>E-mail *<input id="upEmail" type="email" autocomplete="email" maxlength="120"></label>
         <label>Senha * (mínimo 6)<input id="upPass" type="password" autocomplete="new-password" minlength="6"></label>
       </div>
-      <h2>Endereço de entrega</h2>
-      <div id="upAddr"></div>
       <div class="err" id="upErr" role="alert"></div>
       <button type="submit" id="upBtn">Criar conta</button>
     </form>
@@ -101,14 +99,13 @@
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="contaTitle">Minha conta</h1><button class="ghost" id="logoutBtn">Sair</button></div>
     <h2>Meus pedidos</h2>
     <div id="myOrders"><p class="small">Carregando…</p></div>
-    <details class="box"><summary>Meus dados e endereço</summary>
+    <details class="box"><summary>Meus dados</summary>
       <form id="fMe" novalidate>
         <div class="cfg">
           <label>Nome completo *<input id="meName" autocomplete="name" maxlength="120"></label>
           <label>WhatsApp com DDD *<input id="meWa" inputmode="tel" autocomplete="tel" maxlength="30"></label>
           <label>E-mail *<input id="meEmail" type="email" autocomplete="email" maxlength="120"></label>
         </div>
-        <div id="meAddr"></div>
         <div class="err" id="meErr" role="alert"></div>
         <button type="submit">Salvar dados</button>
       </form>
@@ -144,7 +141,7 @@
 <script src="/common.js"></script>
 <script>
 {
-let store=null,stage='cart',lastOrder=null,sending=false,curImg=0,lastJ='',account=null;
+let store=null,stage='cart',lastOrder=null,sending=false,curImg=0,lastJ='',account=null,qty=1;
 const pick={};
 let cart=[];try{cart=JSON.parse(localStorage.getItem('cart'))||[]}catch{}
 const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
@@ -198,7 +195,7 @@ async function load(){
 function renderBrand(){
   const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;
   $('dropTitle').textContent=c.drop;$('heroNum').textContent=c.drop.replace(/^drop\s*/i,'').toUpperCase();
-  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Envio para todo o Brasil';
+  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Somente retirada, não enviamos';
   $('inWa').textContent=c.whatsapp?` (${c.whatsapp})`:'';
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
   $('cartBtn').hidden=!logged();
@@ -233,7 +230,7 @@ function renderProduct(resetImg=true){
   const p=prod(prodId());lastJ=JSON.stringify(p);
   if(!p){$('pd').innerHTML='<p>Essa bolsa não está mais disponível.</p><a class="btn" href="/">Ver todas as bolsas</a>';document.title=store.cfg.name;return}
   document.title=`${p.name} · ${store.cfg.name}`;
-  if(resetImg)curImg=0;
+  if(resetImg){curImg=0;qty=1}
   const m=media(p),l=left(p),open=isOpen(),single=p.stock.length===1;
   if(single)pick[p.id]=p.stock[0].size;
   const sel=pick[p.id];
@@ -243,7 +240,11 @@ function renderProduct(resetImg=true){
   const gallery=m.length?`<div class="gal" id="gal">${m.map(slide).join('')}</div>${m.length>1?`<div class="thumbs">${m.map(th).join('')}</div>`:''}`:`<div class="gal noimg">${art()}</div>`;
   let buy;
   if(!logged())buy=`<a class="btn" href="${loginLink()}">Entrar para comprar</a><p class="small">Ainda não tem conta? <a href="/cadastro?volta=${encodeURIComponent(P())}">Crie em um minuto</a>.</p>`;
-  else buy=`<button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?'Adicionar ao carrinho':'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}`;
+  else{
+    const max=sel?stockOf(p,sel):0;qty=Math.max(1,Math.min(qty,max||1));
+    buy=`${l&&open?`<div><div class="lbl">Quantidade</div><div class="qty big"><button data-q="-1" aria-label="Diminuir quantidade" ${qty<=1?'disabled':''}>−</button><span id="qtyN" aria-live="polite">${qty}</span><button data-q="1" aria-label="Aumentar quantidade" ${!sel||qty>=max?'disabled':''}>+</button></div>${sel&&max<20&&qty>=max?`<div class="small">Máximo disponível: ${max}</div>`:''}</div>`:''}
+    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?(qty>1?`Adicionar ${qty} ao carrinho`:'Adicionar ao carrinho'):'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}`;
+  }
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
    <div class="pd-info"><div><h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="/categoria/${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div>${priceHtml(p,true)}
    ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.unlimited||s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${!s.unlimited&&s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
@@ -294,7 +295,6 @@ function renderAuth(up){
   $('fIn').hidden=up;$('fUp').hidden=!up;
   const v=location.search;$('tabIn').href='/entrar'+v;$('tabUp').href='/cadastro'+v;
   $('tabIn').classList.toggle('on',!up);$('tabUp').classList.toggle('on',up);
-  if(up&&!$('upAddr').innerHTML){$('upAddr').innerHTML=addressFields({},'u');wireCep('u')}
   document.title=(up?'Criar conta':'Entrar')+' · '+store.cfg.name;
 }
 async function afterLogin(){await load();nav(back()||'/');toast(`Olá, ${store.me?.name.split(' ')[0]||''}!`)}
@@ -305,18 +305,18 @@ $('fIn').addEventListener('submit',async e=>{
 });
 $('fUp').addEventListener('submit',async e=>{
   e.preventDefault();$('upErr').textContent='';$('upBtn').disabled=true;
-  try{await api('/api/conta/cadastro',{method:'POST',body:{name:$('upName').value,whatsapp:$('upWa').value,email:$('upEmail').value,password:$('upPass').value,...readAddressFields('u')}});afterLogin()}
+  try{await api('/api/conta/cadastro',{method:'POST',body:{name:$('upName').value,whatsapp:$('upWa').value,email:$('upEmail').value,password:$('upPass').value}});afterLogin()}
   catch(err){$('upErr').textContent=err.message}finally{$('upBtn').disabled=false}
 });
 
-const STEP=['Aguardando pagamento','Pago','Enviado','Entregue'];
+const STEP=['Aguardando pagamento','Pago','Pronto para retirada','Retirado'];
+const pickupHtml=t=>t?`<div class="pickup"><b>Retirada</b><div>${esc(t)}</div></div>`:'';
 async function renderConta(){
   if(!logged()){nav(`/entrar?volta=/conta`);return}
   document.title='Minha conta · '+store.cfg.name;
   try{account=await api('/api/conta')}catch(e){if(e.status===401){await load();nav('/entrar?volta=/conta')}else $('myOrders').textContent='Não foi possível carregar seus pedidos.';return}
   const me=account.me;$('contaTitle').textContent=`Olá, ${me.name.split(' ')[0]}`;
   $('meName').value=me.name;$('meWa').value=me.whatsapp;$('meEmail').value=me.email;
-  $('meAddr').innerHTML='<h3>Endereço de entrega</h3>'+addressFields(me,'m');wireCep('m');
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
     const si=STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
     return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">${esc(o.code)}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>
@@ -324,7 +324,7 @@ async function renderConta(){
      ${o.status==='Cancelado'?'':`<ol class="steps2">${STEP.map((s,k)=>`<li class="${k<=si?'done':''}">${s}</li>`).join('')}</ol>`}
      <div>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'} · ${brl(i.price_cents*i.qty)}`).join('<br>')}</div>
      <div><b>Total ${brl(o.total_cents)}</b></div>
-     <div class="small">Entrega: ${esc(o.address)} · CEP ${esc(o.cep)}</div>
+     ${['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
      ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix?`<div class="ok"><div>Pague via PIX e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div></div>`:''}
      ${wa?`<a class="small" href="https://wa.me/55${wa}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+o.code)}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
@@ -332,7 +332,7 @@ async function renderConta(){
 }
 $('fMe').addEventListener('submit',async e=>{
   e.preventDefault();$('meErr').textContent='';
-  try{await api('/api/conta',{method:'PUT',body:{name:$('meName').value,whatsapp:$('meWa').value,email:$('meEmail').value,...readAddressFields('m')}});toast('Dados salvos');await load();renderConta()}
+  try{await api('/api/conta',{method:'PUT',body:{name:$('meName').value,whatsapp:$('meWa').value,email:$('meEmail').value}});toast('Dados salvos');await load();renderConta()}
   catch(err){$('meErr').textContent=err.message}
 });
 $('fPw').addEventListener('submit',async e=>{
@@ -357,7 +357,7 @@ function renderCart(){
     b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">${esc(o.code)}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
     ${o.pay==='PIX'&&o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button data-copy="${esc(o.pix)}">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp com o código do pedido para combinar o pagamento.</div>'}
     ${wa?`<a class="btn ghost" href="https://wa.me/55${wa}?text=${encodeURIComponent('Oi! Meu pedido é '+o.code)}" target="_blank" rel="noopener">Falar no WhatsApp</a>`:''}
-    <div class="small">Acompanhe o status e o rastreio em “Minha conta”.</div></div>
+    ${pickupHtml(o.pickup)}<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar. Acompanhe em “Minha conta”.</div></div>
     <a class="btn" href="/conta">Ver meus pedidos</a><button class="ghost" id="keepShop">Continuar na loja</button>`;
     return;
   }
@@ -371,19 +371,18 @@ function renderCart(){
   }
   if(b.querySelector('#checkout'))return; // não refaz o formulário enquanto a pessoa digita
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
-   <div class="lbl">Entregar em</div><div id="coAddr"><p class="small">Carregando seu endereço…</p></div>
-   <label class="check"><input type="checkbox" id="coSave" checked> Salvar como meu endereço</label>
+   ${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
+   <p class="small">Somente retirada: não fazemos envio. Avisamos pelo WhatsApp quando o pedido estiver pronto.</p>
    <div><div class="lbl">Pagamento</div><div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label><label><input type="radio" name="pay" value="WhatsApp"> Combinar no WhatsApp</label></div></div>
    <div class="err" id="formErr" role="alert"></div>
    <button type="submit" id="submitBtn">Confirmar pedido</button><button type="button" class="ghost" id="backCart">Voltar ao carrinho</button></form>`;
-  api('/api/conta').then(d=>{account=d;$('coAddr').innerHTML=addressFields(d.me,'c');wireCep('c')}).catch(()=>{$('coAddr').innerHTML=addressFields({},'c');wireCep('c')});
 }
 
 async function placeOrder(e){
-  e.preventDefault();if(sending||!$('cCep'))return;
+  e.preventDefault();if(sending)return;
   sending=true;$('submitBtn').disabled=true;$('submitBtn').textContent='Enviando…';$('formErr').textContent='';
   try{
-    lastOrder=await api('/api/orders',{method:'POST',body:{...readAddressFields('c'),saveAddress:$('coSave').checked,pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
+    lastOrder=await api('/api/orders',{method:'POST',body:{pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
     cart=[];saveCart();stage='done';renderCart();load();
   }catch(err){
     $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
@@ -402,8 +401,11 @@ document.addEventListener('click',e=>{
     const img=varImg(p,t.dataset.size),i=img?media(p).indexOf(img):-1;if(i>=0)goImg(i); // mostra a foto da variação
     return}
   if(t.dataset.add){const p=prod(+t.dataset.add);const s=pick[p.id];if(!s){toast('Escolha a variação');return}
-    const have=cart.find(i=>i.id===p.id&&i.size===s);if((have?.qty||0)>=stockOf(p,s)){toast('Sem mais estoque dessa variação');return}
-    have?have.qty++:cart.push({id:p.id,size:s,qty:1});saveCart();stage='cart';renderCart();openCart(true);return}
+    const have=cart.find(i=>i.id===p.id&&i.size===s),inCart=have?.qty||0,room=stockOf(p,s)-inCart;
+    if(room<=0){toast('Você já tem no carrinho tudo o que há dessa variação');return}
+    const n=Math.min(qty,room);if(n<qty)toast(`Só cabiam mais ${n} no carrinho`);
+    have?have.qty+=n:cart.push({id:p.id,size:s,qty:n});saveCart();stage='cart';renderCart();openCart(true);qty=1;renderProduct(false);return}
+  if(t.dataset.q){qty+=+t.dataset.q;renderProduct(false);return}
   if(t.dataset.inc){const i=cart[t.dataset.inc];if(i.qty<stockOf(prod(i.id),i.size))i.qty++;else toast('Limite do estoque');saveCart();renderCart();return}
   if(t.dataset.dec){const ix=+t.dataset.dec;if(!--cart[ix].qty)cart.splice(ix,1);saveCart();renderCart();return}
   switch(t.id){
