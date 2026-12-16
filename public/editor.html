@@ -22,7 +22,7 @@
   <form id="f" hidden novalidate>
     <section>
       <h2>Fotos e vídeos</h2>
-      <p class="note"><b>Arraste</b> para mudar a ordem. A primeira foto é a capa da vitrine. Até 8 fotos (JPG, PNG ou WebP, reduzidas antes do envio) e 2 vídeos (MP4, MOV ou WebM, até 60 MB cada).</p>
+      <p class="note"><b>Arraste</b> para mudar a ordem (no celular, segure a foto e arraste). A primeira foto é a capa da vitrine. Até 8 fotos (JPG, PNG ou WebP, reduzidas antes do envio) e 2 vídeos (MP4, MOV ou WebM, até 60 MB cada).</p>
       <div class="imgs" id="imgs" aria-live="polite"></div>
       <div class="drop" id="drop">
         <label class="btn ghost" for="filePh" id="lblPh">Adicionar fotos</label>
@@ -101,7 +101,7 @@ async function load(){
     if(id){const p=d.products.find(x=>x.id===id);if(!p){$('loading').textContent='Produto não encontrado. Ele pode ter sido excluído.';return}
       P=JSON.parse(JSON.stringify(p))}
     $('title').textContent=id?'Editar produto':'Novo produto';document.title=(id?P.name:'Novo produto')+' · Painel';
-    fill();$('loading').hidden=true;$('f').hidden=false;if(!id)$('name').focus();
+    fill();$('loading').hidden=true;$('f').hidden=false;if(!id)$('name').focus();else fixThumbs();
   }catch(e){if(e.status===401)location.href='/painel';else $('loading').textContent='Não foi possível carregar: '+e.message}
 }
 function fill(){
@@ -144,37 +144,10 @@ function renderMedia(){
   $('lblPh').hidden=nPh()+upPh>=MAX_PH;$('lblVid').hidden=nVid()+upV>=MAX_VID;
 }
 
-// Arrastar para reordenar (mouse e dedo).
+// Arrastar para reordenar (mouse: clicar e arrastar; dedo: segurar e arrastar).
 {
-  const box=$('imgs');let drag=null;
-  box.addEventListener('pointerdown',e=>{
-    const t=e.target.closest('.tile[data-i]');if(!t||e.target.closest('button')||e.button>0)return;
-    drag={el:t,from:+t.dataset.i,x:e.clientX,y:e.clientY,on:false,id:e.pointerId};
-  });
-  window.addEventListener('pointermove',e=>{
-    if(!drag||e.pointerId!==drag.id)return;
-    if(!drag.on){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.on=true;drag.el.classList.add('dragging');box.classList.add('sorting')}
-    e.preventDefault();
-    drag.el.style.translate=`${e.clientX-drag.x}px ${e.clientY-drag.y}px`;
-    drag.el.style.pointerEvents='none';
-    const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('.tile[data-i]');
-    if(over&&over!==drag.el){
-      const r0=drag.el.getBoundingClientRect();
-      const tiles=[...box.querySelectorAll('.tile[data-i]')];
-      const a=tiles.indexOf(drag.el),b=tiles.indexOf(over);
-      box.insertBefore(drag.el,a<b?over.nextSibling:over);
-      const r1=drag.el.getBoundingClientRect();
-      drag.x+=r1.left-r0.left;drag.y+=r1.top-r0.top;
-      drag.el.style.translate=`${e.clientX-drag.x}px ${e.clientY-drag.y}px`;
-    }
-  },{passive:false});
-  const end=e=>{
-    if(!drag||e.pointerId!==drag.id)return;
-    const was=drag.on;drag.el.classList.remove('dragging');box.classList.remove('sorting');drag.el.style.translate='';drag.el.style.pointerEvents='';
-    if(was){const order=[...box.querySelectorAll('.tile[data-i]')].map(t=>P.images[+t.dataset.i]);if(order.join()!==P.images.join()){P.images=order;dirty=true}renderMedia()}
-    drag=null;
-  };
-  window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);
+  const box=$('imgs');
+  makeSortable(box,'.tile[data-i]',els=>{const order=els.map(t=>P.images[+t.dataset.i]);if(order.join()!==P.images.join()){P.images=order;dirty=true}renderMedia()});
   // Teclado: setas movem a foto selecionada.
   box.addEventListener('keydown',e=>{
     const t=e.target.closest('.tile[data-i]');if(!t)return;
@@ -185,19 +158,32 @@ function renderMedia(){
 }
 
 // Reduz a foto para no máximo 1600 px.
+// Reduz a foto (até 1600 px) e gera a miniatura JPEG de 600 px usada na vitrine e na prévia do link.
+function draw(bmp,max){const k=Math.min(1,max/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);return c}
+const toBlob=(c,type,q)=>new Promise(r=>c.toBlob(r,type,q));
 async function shrink(file){
   const bmp=await createImageBitmap(file);
-  const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
-  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
-  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close?.();
-  let b=await new Promise(r=>c.toBlob(r,'image/webp',.85));
-  if(!b||b.type!=='image/webp')b=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
-  return b;
+  const big=draw(bmp,1600),small=draw(bmp,600);bmp.close?.();
+  let b=await toBlob(big,'image/webp',.85);
+  if(!b||b.type!=='image/webp')b=await toBlob(big,'image/jpeg',.85);
+  return {main:b,thumb:await toBlob(small,'image/jpeg',.8)};
 }
-function send(blob,u){
+const hexOf=u=>(/\/img\/([a-f0-9]{32})\./.exec(u)||[])[1];
+async function sendThumb(url,blob){try{await send(blob,{pct:0},'?thumb='+hexOf(url),true)}catch{}}
+// Fotos enviadas antes das miniaturas existirem ganham a miniatura ao abrir o anúncio.
+async function fixThumbs(){
+  for(const u of P.images.filter(safeImg)){
+    try{
+      const h=await fetch(thumb(u),{method:'HEAD',cache:'no-store'});if(!h.headers.get('X-Thumb-Fallback'))continue;
+      const bmp=await createImageBitmap(await (await fetch(u)).blob());
+      await sendThumb(u,await toBlob(draw(bmp,600),'image/jpeg',.8));bmp.close?.();
+    }catch{}
+  }
+}
+function send(blob,u,query='',quiet=false){
   return new Promise((ok,fail)=>{
-    const x=new XMLHttpRequest();x.open('POST','/api/admin/upload');x.setRequestHeader('Content-Type',blob.type);
-    x.upload.onprogress=e=>{if(e.lengthComputable){u.pct=Math.round(e.loaded/e.total*100);renderMedia()}};
+    const x=new XMLHttpRequest();x.open('POST','/api/admin/upload'+query);x.setRequestHeader('Content-Type',blob.type);
+    x.upload.onprogress=e=>{if(e.lengthComputable&&!quiet){u.pct=Math.round(e.loaded/e.total*100);renderMedia()}};
     x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch{}
       if(x.status===401){location.href='/painel';return}
       x.status<300&&d.url?ok(d.url):fail(new Error(d.error||'Falha no envio'))};
@@ -215,10 +201,10 @@ async function addFiles(files){
     if(j.kind==='vídeo'&&j.f.size>VID_MB*1024*1024){toast(`“${j.f.name}” passa de ${VID_MB} MB. Encurte ou comprima o vídeo.`);continue}
     const u={kind:j.kind,pct:0};ups.push(u);renderMedia();
     try{
-      let blob=j.f;
-      if(j.kind==='foto'){try{blob=await shrink(j.f)}catch{throw new Error(`Não consegui abrir “${j.f.name}”. Use JPG, PNG ou WebP.`)}}
+      let blob=j.f,th=null;
+      if(j.kind==='foto'){try{({main:blob,thumb:th}=await shrink(j.f))}catch{throw new Error(`Não consegui abrir “${j.f.name}”. Use JPG, PNG ou WebP.`)}}
       else if(!['video/mp4','video/quicktime','video/webm'].includes(blob.type)){throw new Error(`“${j.f.name}”: use vídeo MP4, MOV ou WebM.`)}
-      P.images.push(await send(blob,u));dirty=true;
+      const url=await send(blob,u);if(th)await sendThumb(url,th);P.images.push(url);dirty=true;renderVars();
     }catch(e){toast(e.message)}
     finally{ups.splice(ups.indexOf(u),1);renderMedia()}
   }
@@ -226,12 +212,15 @@ async function addFiles(files){
 
 /* ---- variações ---- */
 function renderVars(){
+  const photos=P.images.filter(safeImg);
+  for(const s of P.stock)if(s.image&&!photos.includes(s.image))s.image='';
   $('vars').innerHTML=P.stock.map((s,i)=>`<div class="vrow">
     <label>Variação<input data-vs="${i}" value="${esc(s.size)}" maxlength="40" placeholder="Ex.: Preto"></label>
     <label>Estoque<input data-vq="${i}" type="number" min="0" inputmode="numeric" value="${s.unlimited?'':s.qty}" ${s.unlimited?'disabled placeholder="Ilimitado"':''}></label>
     <label class="check"><input type="checkbox" data-vu="${i}" ${s.unlimited?'checked':''}> Ilimitado</label>
     <button type="button" class="ghost danger" data-vr="${i}" ${P.stock.length>1?'':'disabled'}>Remover</button>
-    ${s.sold?`<span class="small sold">${s.sold} vendidas</span>`:''}</div>`).join('');
+    ${s.sold?`<span class="small sold">${s.sold} ${s.sold===1?'vendida':'vendidas'}</span>`:''}
+    ${photos.length&&P.stock.length>1?`<div class="varimgs"><span class="small">Foto desta variação:</span><button type="button" data-vi="${i}" data-vimg="" class="${s.image?'':'on'}">Nenhuma</button>${photos.map((u,k)=>`<button type="button" data-vi="${i}" data-vimg="${u}" class="${s.image===u?'on':''}" aria-label="Foto ${k+1}"><img src="${thumb(u)}" alt=""></button>`).join('')}</div>`:''}</div>`).join('');
 }
 
 function collect(){
@@ -254,13 +243,14 @@ $('f').addEventListener('submit',async e=>{
   if(problem){if(problem[0])$(problem[0]).focus();return}
   saving=true;$('save').disabled=true;$('save').textContent='Salvando…';
   try{
-    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited}))}});
+    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited,image:s.image||''}))}});
     dirty=false;location.href='/painel#produtos';
   }catch(err){if(err.status===401){location.href='/painel';return}$('err').textContent=err.message;$('save').disabled=false;$('save').textContent='Salvar produto';saving=false}
 });
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderMedia();return}
+  if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderMedia();renderVars();return}
+  if(t.dataset.vi!==undefined){P.stock[+t.dataset.vi].image=t.dataset.vimg;dirty=true;renderVars();return}
   if(t.dataset.vr!==undefined){P.stock.splice(+t.dataset.vr,1);dirty=true;renderVars();return}
   if(t.id==='newCatBtn'){showNewCat(true);return}
   if(t.id==='newCatCancel'){showNewCat(false);return}

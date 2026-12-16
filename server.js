@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = +process.env.PORT || 3000;
@@ -18,10 +19,12 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
 const STATUS = ['Aguardando pagamento', 'Pago', 'Enviado', 'Entregue', 'Cancelado'];
-// Fotos ficam em /img/..., vídeos em /vid/... (os dois na pasta uploads do volume).
+// Fotos em /img/<id>.<ext> (miniatura em /img/<id>-t.jpg); vídeos em /vid/<id>.<ext>. Tudo na pasta uploads do volume.
 const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
+const THUMB_RE = /^\/img\/([a-f0-9]{32})-t\.jpg$/;
 const MAX_PHOTOS = 8, MAX_VIDEOS = 2;
-const PHOTO_LIMIT = 8 * 1024 * 1024, VIDEO_LIMIT = 60 * 1024 * 1024;
+const PHOTO_LIMIT = 8 * 1024 * 1024, VIDEO_LIMIT = 60 * 1024 * 1024, THUMB_LIMIT = 1024 * 1024;
+const UFS = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 
 if (!ADMIN_PASSWORD) {
   console.error('Defina a senha do painel: ADMIN_PASSWORD=suasenha node server.js');
@@ -44,6 +47,12 @@ CREATE TABLE IF NOT EXISTS stock(
   PRIMARY KEY(product_id, size));
 CREATE TABLE IF NOT EXISTS categories(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, position INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS customers(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, whatsapp TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE, pass TEXT NOT NULL,
+  cep TEXT NOT NULL DEFAULT '', street TEXT NOT NULL DEFAULT '', number TEXT NOT NULL DEFAULT '',
+  complement TEXT NOT NULL DEFAULT '', district TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+  uf TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(
   code TEXT PRIMARY KEY, created_at INTEGER NOT NULL, name TEXT NOT NULL, whatsapp TEXT NOT NULL,
   email TEXT, cep TEXT NOT NULL, address TEXT NOT NULL, pay TEXT NOT NULL,
@@ -52,17 +61,19 @@ CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
 `);
-// Colunas novas (bancos criados antes delas ganham as colunas sem perder nada).
+// Colunas novas: bancos criados antes delas ganham as colunas sem perder nada.
 {
-  const have = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
-  for (const [col, def] of [['description', "TEXT NOT NULL DEFAULT ''"], ['material', "TEXT NOT NULL DEFAULT ''"], ['dimensions', "TEXT NOT NULL DEFAULT ''"], ['images', "TEXT NOT NULL DEFAULT '[]'"]])
-    if (!have.includes(col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${def}`);
-  if (!have.includes('cost_cents')) db.exec('ALTER TABLE products ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
-  if (!have.includes('category_id')) db.exec('ALTER TABLE products ADD COLUMN category_id INTEGER');
-  // Estoque ilimitado por variação.
-  if (!db.prepare('PRAGMA table_info(stock)').all().some(c => c.name === 'unlimited')) db.exec('ALTER TABLE stock ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0');
-  // Custo de cada item no momento da venda, para calcular o lucro.
-  if (!db.prepare('PRAGMA table_info(order_items)').all().some(c => c.name === 'cost_cents')) db.exec('ALTER TABLE order_items ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
+  const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
+  const add = (t, col, def) => { if (!cols(t).includes(col)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`); };
+  add('products', 'description', "TEXT NOT NULL DEFAULT ''");
+  add('products', 'images', "TEXT NOT NULL DEFAULT '[]'");
+  add('products', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0');
+  add('products', 'category_id', 'INTEGER');
+  add('stock', 'unlimited', 'INTEGER NOT NULL DEFAULT 0');   // estoque ilimitado por variação
+  add('stock', 'image', "TEXT NOT NULL DEFAULT ''");          // foto da variação
+  add('order_items', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0'); // custo no momento da venda
+  add('orders', 'customer_id', 'INTEGER');
+  add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio
 }
 
 const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '' };
@@ -71,13 +82,13 @@ for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE I
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
 if (db.prepare('SELECT COUNT(*) n FROM products').get().n === 0) {
   const seed = [
-    ['Bolsa Tote Couro', 'tote', '#8a4b2d', 38990, 'Tote ampla com alças reforçadas, cabe notebook de 14". Forro interno com bolso de zíper.', { Caramelo: 6, Preto: 8 }],
-    ['Transversal Mini', 'transversal', '#111111', 22990, 'Compacta, com alça regulável e fecho magnético. Cabe celular, carteira e chaves.', { Único: 12 }],
-    ['Mochila Urbana', 'mochila', '#2f3a2f', 34990, 'Mochila com bolso frontal, compartimento acolchoado e alças ajustáveis.', { Único: 7 }],
-    ['Clutch Noite', 'clutch', '#ff3b1f', 17990, 'Clutch de mão com alça de corrente removível.', { Único: 10 }],
+    ['Bolsa Tote Couro', 38990, 'Tote ampla com alças reforçadas, cabe notebook de 14". Forro interno com bolso de zíper.', { Caramelo: 6, Preto: 8 }],
+    ['Transversal Mini', 22990, 'Compacta, com alça regulável e fecho magnético. Cabe celular, carteira e chaves.', { Único: 12 }],
+    ['Mochila Urbana', 34990, 'Mochila com bolso frontal, compartimento acolchoado e alças ajustáveis.', { Único: 7 }],
+    ['Clutch Noite', 17990, 'Clutch de mão com alça de corrente removível.', { Único: 10 }],
   ];
-  seed.forEach(([name, type, color, price, desc, st], i) => {
-    const { lastInsertRowid: id } = db.prepare('INSERT INTO products(name,type,color,price_cents,position,description) VALUES(?,?,?,?,?,?)').run(name, type, color, price, i, desc);
+  seed.forEach(([name, price, desc, st], i) => {
+    const { lastInsertRowid: id } = db.prepare("INSERT INTO products(name,type,color,price_cents,position,description) VALUES(?,'tote','#888888',?,?,?)").run(name, price, i, desc);
     for (const [s, q] of Object.entries(st)) db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?)').run(id, s, q);
   });
 }
@@ -88,64 +99,90 @@ function tx(fn) {
 }
 const getCfg = () => Object.fromEntries(db.prepare('SELECT k,v FROM config').all().map(r => [r.k, r.v]));
 const parseImgs = s => { try { const a = JSON.parse(s); return Array.isArray(a) ? a.filter(x => MEDIA_RE.test(x)) : []; } catch { return []; } };
-function getProducts(all) {
+// withPrice: só clientes com conta (e o painel) recebem o preço. withCost: só o painel.
+function getProducts({ all = false, withPrice = false, withCost = false } = {}) {
   const ps = db.prepare(`SELECT * FROM products ${all ? '' : 'WHERE active=1'} ORDER BY position, id`).all();
   const st = db.prepare('SELECT * FROM stock WHERE product_id=? ORDER BY rowid');
-  return ps.map(p => ({
-    id: p.id, name: p.name, category_id: p.category_id ?? null, price_cents: p.price_cents, active: !!p.active,
-    description: p.description, images: parseImgs(p.images),
-    ...(all ? { cost_cents: p.cost_cents } : {}), // o custo só vai para o painel, nunca para a loja
-    stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited })),
-  }));
+  return ps.map(p => {
+    const images = parseImgs(p.images);
+    return {
+      id: p.id, name: p.name, category_id: p.category_id ?? null, active: !!p.active, description: p.description, images,
+      price_cents: withPrice ? p.price_cents : null,
+      ...(withCost ? { cost_cents: p.cost_cents } : {}),
+      stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '' })),
+    };
+  });
 }
-function getOrders() {
-  const os = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
-  const it = db.prepare('SELECT product_id,name,size,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
-  return os.map(o => ({ ...o, items: it.all(o.code) }));
+const itemsOf = db.prepare('SELECT product_id,name,size,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
+function getOrders(where = '', ...args) {
+  return db.prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC`).all(...args).map(o => ({ ...o, items: itemsOf.all(o.code) }));
 }
 const getCategories = () => db.prepare('SELECT id,name FROM categories ORDER BY position, id').all();
 const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
+const thumbOf = u => u.startsWith('/img/') ? u.replace(/\.(jpg|png|webp)$/, '-t.jpg') : '';
 
-// Apaga fotos que nenhum produto usa mais (com mais de 1 hora, para não pegar envios em andamento).
+// Apaga fotos e vídeos que nenhum produto usa mais (com mais de 1 hora, para não pegar envios em andamento).
 function cleanUploads() {
   try {
-    const used = new Set(db.prepare('SELECT images FROM products').all().flatMap(r => parseImgs(r.images)).map(u => u.slice(5)));
+    const used = new Set();
+    for (const r of db.prepare('SELECT images FROM products').all())
+      for (const u of parseImgs(r.images)) { used.add(u.slice(5)); if (thumbOf(u)) used.add(thumbOf(u).slice(5)); }
     for (const f of fs.readdirSync(UPLOADS)) {
       const full = path.join(UPLOADS, f);
       if (!used.has(f) && Date.now() - fs.statSync(full).mtimeMs > 3600e3) fs.unlinkSync(full);
     }
-  } catch (e) { console.error('Limpeza de fotos:', e.message); }
+  } catch (e) { console.error('Limpeza de arquivos:', e.message); }
 }
 
-/* ---------- sessão do painel ---------- */
+/* ---------- sessões: painel e clientes ---------- */
 const SECRET = (() => {
   const f = path.join(DATA_DIR, '.secret');
   try { return fs.readFileSync(f, 'utf8'); } catch { const s = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(f, s, { mode: 0o600 }); return s; }
 })();
 const sign = v => crypto.createHmac('sha256', SECRET).update(v).digest('hex');
-function makeToken() { const exp = Date.now() + 7 * 864e5; return `${exp}.${sign(String(exp))}`; }
+const sameSig = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const cookie = (req, name) => { const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || ''); return m ? decodeURIComponent(m[1]) : ''; };
+const setCookie = (res, name, val, maxAge, sameSite) =>
+  res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(val)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`);
+
 function isAdmin(req) {
-  const m = /(?:^|;\s*)adm=([^;]+)/.exec(req.headers.cookie || '');
-  if (!m) return false;
-  const [exp, sig] = decodeURIComponent(m[1]).split('.');
-  if (!exp || !sig || +exp < Date.now()) return false;
-  const good = sign(exp);
-  return sig.length === good.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good));
+  const [exp, sig] = cookie(req, 'adm').split('.');
+  return !!exp && !!sig && +exp > Date.now() && sameSig(sig, sign(`adm.${exp}`));
 }
-const loginTries = new Map();
-function passOk(p) {
-  const a = crypto.createHash('sha256').update(String(p)).digest();
-  const b = crypto.createHash('sha256').update(ADMIN_PASSWORD).digest();
-  return crypto.timingSafeEqual(a, b);
+const passOk = p => sameSig(crypto.createHash('sha256').update(String(p)).digest('hex'), crypto.createHash('sha256').update(ADMIN_PASSWORD).digest('hex'));
+
+function hashPass(p) { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.scryptSync(String(p), salt, 64).toString('hex')}`; }
+function checkPass(p, stored) { const [salt, h] = String(stored).split(':'); return !!h && sameSig(crypto.scryptSync(String(p), salt, 64).toString('hex'), h); }
+// O fim do hash da senha entra na assinatura: trocar a senha encerra as sessões antigas.
+const cliSig = (c, exp) => sign(`cli.${c.id}.${exp}.${c.pass.slice(-16)}`);
+function loginCustomer(res, c) { const exp = Date.now() + 60 * 864e5; setCookie(res, 'cli', `${c.id}.${exp}.${cliSig(c, exp)}`, 60 * 86400, 'Lax'); }
+function getCustomer(req) {
+  const [id, exp, sig] = cookie(req, 'cli').split('.');
+  if (!id || !exp || !sig || +exp < Date.now()) return null;
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(+id);
+  return c && sameSig(sig, cliSig(c, exp)) ? c : null;
+}
+const publicCustomer = c => { const { pass, ...rest } = c; return rest; };
+
+// Limite de tentativas de senha por IP (painel e clientes).
+const tries = new Map();
+function guardTries(req, key) {
+  const k = `${key}:${req.socket.remoteAddress}`, t = tries.get(k) || { n: 0, at: 0 };
+  if (t.n >= 8 && Date.now() - t.at < 15 * 60e3) throw new HttpError(429, 'Muitas tentativas. Espere 15 minutos.');
+  return { fail: () => tries.set(k, { n: t.n + 1, at: Date.now() }), ok: () => tries.delete(k) };
 }
 
 /* ---------- http ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.ico': 'image/x-icon' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' };
+const gzipOk = req => /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 function send(res, code, body, extra = {}) {
   const json = typeof body !== 'string';
-  res.writeHead(code, { ...HEADERS, 'Content-Type': json ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...extra });
-  res.end(json ? JSON.stringify(body) : body);
+  let data = Buffer.from(json ? JSON.stringify(body) : body);
+  const head = { ...HEADERS, 'Content-Type': json ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding, Cookie', ...extra };
+  if (data.length > 1024 && res.req && gzipOk(res.req)) { data = zlib.gzipSync(data); head['Content-Encoding'] = 'gzip'; }
+  res.writeHead(code, head);
+  res.end(data);
 }
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const bad = msg => { throw new HttpError(400, msg); };
@@ -162,7 +199,7 @@ async function readJson(req) {
   const b = await readBody(req, 64e3);
   try { return b.length ? JSON.parse(b) : {}; } catch { throw new HttpError(400, 'JSON inválido'); }
 }
-const str = (v, max, req = true) => { const s = String(v ?? '').trim(); if (req && !s) bad('Preencha todos os campos obrigatórios'); return s.slice(0, max); };
+const str = (v, max, req = true, label = '') => { const s = String(v ?? '').trim(); if (req && !s) bad(label ? `Preencha: ${label}` : 'Preencha todos os campos obrigatórios'); return s.slice(0, max); };
 function newCode() {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c;
   do { c = 'NVR-' + Array.from(crypto.randomBytes(5), b => a[b % a.length]).join(''); }
@@ -173,21 +210,43 @@ function changeStock(code, dir) { // dir -1 devolve, +1 retira
   for (const i of db.prepare('SELECT * FROM order_items WHERE order_code=?').all(code))
     db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE MAX(0,qty-?) END, sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
 }
+// Endereço do cliente: validado aqui, usado no cadastro e no pedido.
+function readAddress(b) {
+  const a = {
+    cep: str(b.cep, 9, true, 'CEP').replace(/\D/g, ''), street: str(b.street, 120, true, 'rua'), number: str(b.number, 20, true, 'número'),
+    complement: str(b.complement, 80, false), district: str(b.district, 80, true, 'bairro'), city: str(b.city, 80, true, 'cidade'), uf: str(b.uf, 2, true, 'UF').toUpperCase(),
+  };
+  if (!/^\d{8}$/.test(a.cep)) bad('CEP inválido');
+  if (!UFS.includes(a.uf)) bad('UF inválida');
+  return a;
+}
+const addressLine = a => `${a.street}, ${a.number}${a.complement ? ' – ' + a.complement : ''} · ${a.district} · ${a.city}/${a.uf}`;
+function readContact(b) {
+  const c = { name: str(b.name, 120, true, 'nome'), whatsapp: str(b.whatsapp, 30, true, 'WhatsApp'), email: str(b.email, 120, true, 'e-mail').toLowerCase() };
+  if (!/\d{10,}/.test(c.whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) bad('E-mail inválido');
+  return c;
+}
 
 const routes = {
-  'GET /api/store': () => {
-    const c = getCfg();
-    return { cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) }, categories: getCategories(), products: getProducts(false) };
+  /* ----- loja ----- */
+  'GET /api/store': req => {
+    const c = getCfg(), me = getCustomer(req);
+    return {
+      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) },
+      me: me ? { name: me.name } : null,
+      categories: getCategories(), products: getProducts({ withPrice: !!me }),
+    };
   },
 
   'POST /api/orders': async req => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta para comprar');
     const b = await readJson(req);
     const cfg = getCfg();
     if (!dropOpen(cfg)) bad('O drop ainda não abriu');
     const pay = b.pay === 'WhatsApp' ? 'WhatsApp' : 'PIX';
-    const o = { name: str(b.name, 120), whatsapp: str(b.whatsapp, 30), email: str(b.email, 120, false), cep: str(b.cep, 12), address: str(b.address, 300) };
-    if (!/\d{8,}/.test(o.whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido');
-    if (!/^\d{8}$/.test(o.cep.replace(/\D/g, ''))) bad('CEP inválido');
+    const addr = readAddress(b);
     const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
@@ -204,49 +263,126 @@ const routes = {
       }
       const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
       const code = newCode();
-      db.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(code, Date.now(), o.name, o.whatsapp, o.email, o.cep.replace(/\D/g, ''), o.address, pay, 0, total, STATUS[0]);
+      db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(code, Date.now(), me.name, me.whatsapp, me.email, addr.cep, addressLine(addr), pay, 0, total, STATUS[0], me.id);
       for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents, l.cost_cents);
+      if (b.saveAddress) db.prepare('UPDATE customers SET cep=?,street=?,number=?,complement=?,district=?,city=?,uf=? WHERE id=?').run(addr.cep, addr.street, addr.number, addr.complement, addr.district, addr.city, addr.uf, me.id);
       return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp };
     });
   },
 
-  'POST /api/login': async (req, res) => {
-    const ip = req.socket.remoteAddress;
-    const t = loginTries.get(ip) || { n: 0, at: 0 };
-    if (t.n >= 5 && Date.now() - t.at < 15 * 60e3) throw new HttpError(429, 'Muitas tentativas. Espere 15 minutos.');
+  /* ----- conta do cliente ----- */
+  'POST /api/conta/cadastro': async (req, res) => {
     const b = await readJson(req);
-    if (!passOk(b.password || '')) { loginTries.set(ip, { n: t.n + 1, at: Date.now() }); throw new HttpError(401, 'Senha incorreta'); }
-    loginTries.delete(ip);
-    res.setHeader('Set-Cookie', `adm=${encodeURIComponent(makeToken())}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800${SECURE_COOKIE ? '; Secure' : ''}`);
+    const c = readContact(b), a = readAddress(b);
+    const pw = String(b.password || '');
+    if (pw.length < 6) bad('A senha precisa ter pelo menos 6 caracteres');
+    if (db.prepare('SELECT 1 FROM customers WHERE email=?').get(c.email)) throw new HttpError(409, 'Já existe uma conta com esse e-mail. Entre com ele.');
+    const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,cep,street,number,complement,district,city,uf,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(c.name, c.whatsapp, c.email, hashPass(pw), a.cep, a.street, a.number, a.complement, a.district, a.city, a.uf, Date.now()).lastInsertRowid);
+    loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(id));
     return { ok: true };
   },
-  'POST /api/logout': (req, res) => { res.setHeader('Set-Cookie', 'adm=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return { ok: true }; },
+  'POST /api/conta/entrar': async (req, res) => {
+    const g = guardTries(req, 'cli');
+    const b = await readJson(req);
+    const c = db.prepare('SELECT * FROM customers WHERE email=?').get(String(b.email || '').trim().toLowerCase());
+    if (!c || !checkPass(b.password || '', c.pass)) { g.fail(); throw new HttpError(401, 'E-mail ou senha incorretos'); }
+    g.ok(); loginCustomer(res, c);
+    return { ok: true };
+  },
+  'POST /api/conta/sair': (req, res) => { setCookie(res, 'cli', '', 0, 'Lax'); return { ok: true }; },
+  'GET /api/conta': req => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const cfg = getCfg();
+    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, ...i }) => i) })), pix: cfg.pix, whatsapp: cfg.whatsapp };
+  },
+  'PUT /api/conta': async (req, res) => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const b = await readJson(req);
+    const c = readContact(b), a = readAddress(b);
+    if (db.prepare('SELECT 1 FROM customers WHERE email=? AND id<>?').get(c.email, me.id)) bad('Esse e-mail já está em outra conta');
+    db.prepare('UPDATE customers SET name=?,whatsapp=?,email=?,cep=?,street=?,number=?,complement=?,district=?,city=?,uf=? WHERE id=?')
+      .run(c.name, c.whatsapp, c.email, a.cep, a.street, a.number, a.complement, a.district, a.city, a.uf, me.id);
+    return { ok: true };
+  },
+  'PUT /api/conta/senha': async (req, res) => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const g = guardTries(req, 'cli');
+    const b = await readJson(req);
+    if (!checkPass(b.current || '', me.pass)) { g.fail(); bad('Senha atual incorreta'); }
+    if (String(b.password || '').length < 6) bad('A senha nova precisa ter pelo menos 6 caracteres');
+    db.prepare('UPDATE customers SET pass=? WHERE id=?').run(hashPass(b.password), me.id);
+    loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(me.id));
+    return { ok: true };
+  },
 
-  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, categories: getCategories(), storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
+  /* ----- painel ----- */
+  'POST /api/login': async (req, res) => {
+    const g = guardTries(req, 'adm');
+    const b = await readJson(req);
+    if (!passOk(b.password || '')) { g.fail(); throw new HttpError(401, 'Senha incorreta'); }
+    g.ok();
+    const exp = Date.now() + 7 * 864e5;
+    setCookie(res, 'adm', `${exp}.${sign(`adm.${exp}`)}`, 604800, 'Strict');
+    return { ok: true };
+  },
+  'POST /api/logout': (req, res) => { setCookie(res, 'adm', '', 0, 'Strict'); return { ok: true }; },
+
+  'GET /api/admin': () => ({
+    cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.cep,c.street,c.number,c.complement,c.district,c.city,c.uf,c.created_at,
+      (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
+      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status NOT IN ('Cancelado','Aguardando pagamento')) spent
+      FROM customers c ORDER BY c.created_at DESC`).all(),
+    storage: { ok: STORAGE_OK, dir: DATA_DIR },
+  }),
 
   'PATCH /api/admin/orders': async req => {
     const b = await readJson(req);
-    if (!STATUS.includes(b.status)) bad('Status inválido');
+    if (b.status !== undefined && !STATUS.includes(b.status)) bad('Status inválido');
     return tx(() => {
       const o = db.prepare('SELECT * FROM orders WHERE code=?').get(String(b.code));
       if (!o) throw new HttpError(404, 'Pedido não encontrado');
-      if (b.status === 'Cancelado' && o.status !== 'Cancelado') changeStock(o.code, -1);
-      if (o.status === 'Cancelado' && b.status !== 'Cancelado') changeStock(o.code, 1);
-      db.prepare('UPDATE orders SET status=? WHERE code=?').run(b.status, o.code);
+      if (b.status !== undefined) {
+        if (b.status === 'Cancelado' && o.status !== 'Cancelado') changeStock(o.code, -1);
+        if (o.status === 'Cancelado' && b.status !== 'Cancelado') changeStock(o.code, 1);
+        db.prepare('UPDATE orders SET status=? WHERE code=?').run(b.status, o.code);
+      }
+      if (b.tracking !== undefined) db.prepare('UPDATE orders SET tracking=? WHERE code=?').run(str(b.tracking, 40, false).toUpperCase(), o.code);
       return { ok: true };
     });
   },
 
-  // Recebe uma foto (JPEG/PNG/WebP, até 8 MB) ou um vídeo (MP4/WebM/MOV, até 60 MB) e devolve o endereço.
-  'POST /api/admin/upload': async req => {
+  // Gera uma senha provisória para o cliente que esqueceu a dele. Você envia pelo WhatsApp.
+  'POST /api/admin/customers/reset': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+    const a = 'abcdefghjkmnpqrstuvwxyz23456789', temp = Array.from(crypto.randomBytes(8), b => a[b % a.length]).join('');
+    db.prepare('UPDATE customers SET pass=? WHERE id=?').run(hashPass(temp), id);
+    return { password: temp };
+  },
+
+  // Foto (até 8 MB), vídeo (até 60 MB) ou miniatura de uma foto (?thumb=<id>, JPEG até 1 MB).
+  'POST /api/admin/upload': async (req, res, url) => {
+    const thumbFor = url.searchParams.get('thumb') || '';
     const isVideo = (req.headers['content-type'] || '').startsWith('video/');
-    const buf = await readBody(req, isVideo ? VIDEO_LIMIT : PHOTO_LIMIT);
+    const buf = await readBody(req, thumbFor ? THUMB_LIMIT : isVideo ? VIDEO_LIMIT : PHOTO_LIMIT);
     let ext = '';
     if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ext = 'jpg';
     else if (buf.subarray(0, 4).toString('hex') === '89504e47') ext = 'png';
     else if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') ext = 'webp';
     else if (buf.subarray(4, 8).toString() === 'ftyp') ext = buf.subarray(8, 12).toString() === 'qt  ' ? 'mov' : 'mp4';
     else if (buf.subarray(0, 4).toString('hex') === '1a45dfa3') ext = 'webm';
+    if (thumbFor) {
+      if (!/^[a-f0-9]{32}$/.test(thumbFor) || ext !== 'jpg') bad('Miniatura inválida');
+      if (!['jpg', 'png', 'webp'].some(e => fs.existsSync(path.join(UPLOADS, `${thumbFor}.${e}`)))) bad('Foto da miniatura não encontrada');
+      fs.writeFileSync(path.join(UPLOADS, `${thumbFor}-t.jpg`), buf);
+      return { url: `/img/${thumbFor}-t.jpg` };
+    }
     const video = ['mp4', 'mov', 'webm'].includes(ext);
     if (!ext || video !== isVideo) bad(isVideo ? 'Envie um vídeo em MP4, MOV ou WebM' : 'Envie uma foto em JPG, PNG ou WebP');
     const name = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
@@ -266,7 +402,10 @@ const routes = {
     if (media.filter(u => u.startsWith('/img/')).length > MAX_PHOTOS) bad(`No máximo ${MAX_PHOTOS} fotos`);
     if (media.filter(u => u.startsWith('/vid/')).length > MAX_VIDEOS) bad(`No máximo ${MAX_VIDEOS} vídeos`);
     const images = JSON.stringify(media);
-    const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({ size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)), unlimited: s.unlimited ? 1 : 0 }));
+    const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({
+      size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)), unlimited: s.unlimited ? 1 : 0,
+      image: media.includes(s.image) && String(s.image).startsWith('/img/') ? s.image : '',
+    }));
     if (!variants.length) bad('Cadastre pelo menos uma variação');
     if (new Set(variants.map(v => v.size.toLowerCase())).size !== variants.length) bad('Há variações com o mesmo nome');
     const out = tx(() => {
@@ -276,7 +415,8 @@ const routes = {
         db.prepare('UPDATE products SET name=?,category_id=?,price_cents=?,cost_cents=?,active=?,description=?,images=? WHERE id=?')
           .run(name, category, price, cost, b.active === false ? 0 : 1, description, images, id);
       } else {
-        const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM products').get().p;
+        // Produto novo entra no topo da vitrine.
+        const pos = db.prepare('SELECT COALESCE(MIN(position),0)-1 p FROM products').get().p;
         id = Number(db.prepare("INSERT INTO products(name,type,color,category_id,price_cents,cost_cents,position,active,description,images) VALUES(?,'tote','#888888',?,?,?,?,?,?,?)")
           .run(name, category, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
       }
@@ -284,8 +424,30 @@ const routes = {
       for (const s of db.prepare('SELECT size FROM stock WHERE product_id=?').all(id))
         if (!keep.includes(s.size)) db.prepare('DELETE FROM stock WHERE product_id=? AND size=?').run(id, s.size);
       for (const v of variants)
-        db.prepare('INSERT INTO stock(product_id,size,qty,unlimited) VALUES(?,?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty, unlimited=excluded.unlimited').run(id, v.size, v.qty, v.unlimited);
+        db.prepare('INSERT INTO stock(product_id,size,qty,unlimited,image) VALUES(?,?,?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty, unlimited=excluded.unlimited, image=excluded.image')
+          .run(id, v.size, v.qty, v.unlimited, v.image);
       return { id };
+    });
+    cleanUploads();
+    return out;
+  },
+
+  // Ordem da vitrine: recebe os ids na ordem desejada.
+  'PUT /api/admin/products/order': async req => {
+    const ids = (await readJson(req)).ids;
+    if (!Array.isArray(ids)) bad('Lista inválida');
+    tx(() => ids.forEach((id, i) => db.prepare('UPDATE products SET position=? WHERE id=?').run(i, Math.floor(+id))));
+    return { ok: true };
+  },
+
+  'DELETE /api/admin/products': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    const out = tx(() => {
+      if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
+      // Os pedidos antigos guardam nome, variação e preço, então continuam completos.
+      db.prepare('DELETE FROM stock WHERE product_id=?').run(id);
+      db.prepare('DELETE FROM products WHERE id=?').run(id);
+      return { ok: true };
     });
     cleanUploads();
     return out;
@@ -319,19 +481,6 @@ const routes = {
     });
   },
 
-  'DELETE /api/admin/products': async req => {
-    const id = Math.floor(+(await readJson(req)).id);
-    const out = tx(() => {
-      if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
-      // Os pedidos antigos guardam nome, variação e preço, então continuam completos.
-      db.prepare('DELETE FROM stock WHERE product_id=?').run(id);
-      db.prepare('DELETE FROM products WHERE id=?').run(id);
-      return { ok: true };
-    });
-    cleanUploads();
-    return out;
-  },
-
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
     const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false) };
@@ -342,16 +491,34 @@ const routes = {
 
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
-    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'status']]
+    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'status', 'rastreio']]
       .concat(getOrders().map(o => [o.code, new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), o.name, o.whatsapp, o.email, o.cep, o.address,
-        o.items.map(i => `${i.qty}x ${i.name} ${i.size}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.status]));
+        o.items.map(i => `${i.qty}x ${i.name} ${i.size}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.status, o.tracking]));
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="pedidos.csv"', 'Cache-Control': 'no-store' });
-    res.end('﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'));
+    res.end('\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
   },
 };
 
-const PAGES = { '/': 'index.html', '/painel': 'painel.html', '/painel/produto': 'editor.html' };
-function serveFile(res, file, cache) {
+/* ---------- arquivos ---------- */
+// Arquivos do site: com ETag (o celular não baixa de novo o que não mudou) e compactados com gzip.
+const fileCache = new Map();
+function loadPublic(file) {
+  const st = fs.statSync(file), hit = fileCache.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit;
+  const data = fs.readFileSync(file);
+  const v = { mtime: st.mtimeMs, data, gz: /\.(html|js|css|svg)$/.test(file) ? zlib.gzipSync(data) : null, etag: `"${crypto.createHash('sha1').update(data).digest('base64url').slice(0, 20)}"` };
+  fileCache.set(file, v);
+  return v;
+}
+function servePublic(req, res, file) {
+  let f;
+  try { f = loadPublic(file); } catch { return send(res, 404, 'Não encontrado'); }
+  const head = { ...HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, head); return res.end(); }
+  if (f.gz && gzipOk(req)) { res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' }); return res.end(f.gz); }
+  res.writeHead(200, head); res.end(f.data);
+}
+function serveUpload(res, file, cache = 'public, max-age=31536000, immutable') {
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'Não encontrado');
     res.writeHead(200, { ...HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
@@ -368,24 +535,76 @@ function serveVideo(req, res, file) {
       res.writeHead(200, { ...head, 'Content-Length': st.size });
       return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res);
     }
-    let start = m[1] === '' ? Math.max(0, st.size - +m[2]) : +m[1];
-    let end = m[1] !== '' && m[2] !== '' ? Math.min(+m[2], st.size - 1) : st.size - 1;
+    const start = m[1] === '' ? Math.max(0, st.size - +m[2]) : +m[1];
+    const end = m[1] !== '' && m[2] !== '' ? Math.min(+m[2], st.size - 1) : st.size - 1;
     if (start > end || start >= st.size) { res.writeHead(416, { ...head, 'Content-Range': `bytes */${st.size}` }); return res.end(); }
     res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
     if (req.method === 'HEAD') return res.end();
     fs.createReadStream(file, { start, end }).pipe(res);
   });
 }
+
+// Prévia do link (WhatsApp, Instagram etc.): a página já sai do servidor com título, descrição e foto.
+const escAttr = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function origin(req) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  const proto = String(req.headers['x-forwarded-proto'] || (SECURE_COOKIE ? 'https' : 'http')).split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+function serveShop(req, res, pathname) {
+  let tpl;
+  try { tpl = loadPublic(path.join(PUBLIC, 'index.html')).data.toString(); } catch { return send(res, 500, 'Erro'); }
+  const cfg = getCfg(), o = origin(req);
+  const prods = db.prepare('SELECT id,name,description,images FROM products WHERE active=1 ORDER BY position, id').all();
+  let title = `${cfg.name} · ${cfg.drop}`, desc = 'Bolsas em tiragem limitada. Quando acabar, acabou.', img = '', status = 200;
+  const firstPhoto = p => parseImgs(p.images).find(u => u.startsWith('/img/')) || '';
+  let m;
+  if ((m = /^\/bolsa\/(\d+)$/.exec(pathname))) {
+    const p = prods.find(x => x.id === +m[1]);
+    if (p) { title = `${p.name} · ${cfg.name}`; desc = p.description.replace(/\s+/g, ' ').slice(0, 180) || desc; img = firstPhoto(p); }
+    else status = 404;
+  } else if ((m = /^\/categoria\/(\d+)$/.exec(pathname))) {
+    const c = db.prepare('SELECT * FROM categories WHERE id=?').get(+m[1]);
+    if (c) { title = `${c.name} · ${cfg.name}`; img = firstPhoto(prods.find(p => db.prepare('SELECT 1 FROM products WHERE id=? AND category_id=?').get(p.id, c.id)) || {}); }
+  }
+  if (!img) img = prods.map(firstPhoto).find(Boolean) || '';
+  // A miniatura (JPEG pequeno) é o formato que o WhatsApp mostra melhor.
+  const imgUrl = img ? o + (fs.existsSync(path.join(UPLOADS, thumbOf(img).slice(5))) ? thumbOf(img) : img) : '';
+  const meta = [
+    `<meta name="description" content="${escAttr(desc)}">`,
+    `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${escAttr(cfg.name)}">`,
+    `<meta property="og:title" content="${escAttr(title)}">`, `<meta property="og:description" content="${escAttr(desc)}">`,
+    `<meta property="og:url" content="${escAttr(o + pathname)}">`,
+    ...(imgUrl ? [`<meta property="og:image" content="${escAttr(imgUrl)}">`, `<meta name="twitter:card" content="summary_large_image">`] : []),
+  ].join('\n');
+  const html = tpl.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('<!--META-->', meta);
+  let data = Buffer.from(html);
+  const head = { ...HEADERS, 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
+  if (gzipOk(req)) { data = zlib.gzipSync(data); head['Content-Encoding'] = 'gzip'; }
+  res.writeHead(status, head); res.end(data);
+}
+
+const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta)$/;
+const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html' };
 function serveStatic(req, res, pathname) {
+  let m;
+  if ((m = THUMB_RE.exec(pathname))) { // miniatura; se ainda não existir, vai a foto original
+    const t = path.join(UPLOADS, `${m[1]}-t.jpg`);
+    if (fs.existsSync(t)) return serveUpload(res, t);
+    const orig = ['jpg', 'png', 'webp'].map(e => path.join(UPLOADS, `${m[1]}.${e}`)).find(f => fs.existsSync(f));
+    if (orig) res.setHeader('X-Thumb-Fallback', '1');
+    return orig ? serveUpload(res, orig, 'no-cache') : send(res, 404, 'Não encontrado');
+  }
   if (pathname.startsWith('/img/') || pathname.startsWith('/vid/')) {
     if (!MEDIA_RE.test(pathname)) return send(res, 404, 'Não encontrado');
     const file = path.join(UPLOADS, pathname.slice(5));
-    return pathname.startsWith('/vid/') ? serveVideo(req, res, file) : serveFile(res, file, 'public, max-age=31536000, immutable');
+    return pathname.startsWith('/vid/') ? serveVideo(req, res, file) : serveUpload(res, file);
   }
-  const p = PAGES[pathname] ? '/' + PAGES[pathname] : pathname;
+  if (SHOP_RE.test(pathname)) return serveShop(req, res, pathname);
+  const p = ADMIN_PAGES[pathname] ? '/' + ADMIN_PAGES[pathname] : pathname;
   const file = path.normalize(path.join(PUBLIC, p));
-  if (!file.startsWith(PUBLIC + path.sep)) return send(res, 404, 'Não encontrado');
-  serveFile(res, file, 'no-cache');
+  if (!file.startsWith(PUBLIC + path.sep) || p === '/index.html') return send(res, 404, 'Não encontrado');
+  servePublic(req, res, file);
 }
 
 http.createServer(async (req, res) => {
@@ -399,7 +618,7 @@ http.createServer(async (req, res) => {
   }
   try {
     if (url.pathname.startsWith('/api/admin') && !isAdmin(req)) throw new HttpError(401, 'Faça login no painel');
-    const out = await fn(req, res);
+    const out = await fn(req, res, url);
     if (!res.headersSent) send(res, 200, out);
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.code, { error: e.message });
@@ -409,6 +628,6 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`Loja no ar: http://localhost:${PORT}  ·  painel: http://localhost:${PORT}/painel`);
   console.log(`Banco de dados em: ${path.join(DATA_DIR, 'loja.db')}`);
-  if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
+  if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos, clientes e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
   cleanUploads();
 });

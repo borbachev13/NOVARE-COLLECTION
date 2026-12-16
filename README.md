@@ -3,16 +3,24 @@
 Site de drop com sistema próprio de pedidos. Não usa nenhuma integração nem
 dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
 
-- **Loja** (`/`): contagem regressiva, vitrine de bolsas com estoque ao vivo, página de cada
-  bolsa (`/#produto-ID`) com fotos, vídeos, descrição e variações, carrinho e
-  checkout. O pedido gera um código e mostra a chave PIX ou o WhatsApp da loja. Não há frete
-  no checkout.
-- **Painel** (`/painel`): pedidos com busca, filtro e troca de status, produtos, categorias
-  (você cria, renomeia e remove; a loja ganha filtros por categoria), configurações e
-  exportação em CSV. É protegido por senha.
-- **Cadastro de produto** (`/painel/produto`): fotos (até 8, reduzidas no navegador antes do
-  envio) e vídeos (até 2, de até 60 MB) com ordem definida arrastando, descrição, categoria, preço de venda e de custo (com lucro e margem; o custo nunca vai para a loja) e
-  variações com estoque próprio ou ilimitado. O painel mostra o lucro confirmado.
+- **Loja** (`/`): contagem regressiva, vitrine de bolsas com busca, ordenação e filtro por
+  categoria (`/categoria/ID`), página de cada bolsa (`/bolsa/ID`) com galeria, zoom nas fotos,
+  vídeos, variações (cada uma pode ter a própria foto) e carrinho. Não há frete no checkout.
+- **Clientes** (`/cadastro`, `/entrar`, `/conta`): o preço só aparece para quem tem conta, e só
+  quem tem conta compra. O CEP preenche o endereço sozinho (consulta ao ViaCEP; se falhar, o
+  cliente digita). Em "Minha conta" o cliente vê os pedidos, o status, o rastreio e a chave PIX,
+  e muda os dados e a senha.
+- **Painel** (`/painel`): pedidos, produtos (arraste para ordenar a vitrine), categorias,
+  clientes (com senha provisória para quem esqueceu a senha), configurações e CSV.
+- **Pedido** (`/painel/pedido?code=...`): itens com lucro, rastreio, endereço para copiar e
+  mensagens prontas que abrem o WhatsApp do cliente.
+- **Cadastro de produto** (`/painel/produto`): fotos (até 8) e vídeos (até 2) com ordem definida
+  arrastando, descrição, categoria, preço de venda e de custo (o custo nunca vai para a loja),
+  variações com estoque próprio ou ilimitado e foto por variação.
+- **Prévia do link**: ao compartilhar `/bolsa/ID` no WhatsApp ou no Instagram, aparecem foto, nome
+  e descrição da bolsa (o preço não aparece, porque é só para clientes).
+- **Leve no 4G**: a vitrine usa miniaturas de 600 px geradas no envio da foto, o site é enviado
+  compactado (gzip) e o celular não baixa de novo o que não mudou.
 
 ## Rodar
 

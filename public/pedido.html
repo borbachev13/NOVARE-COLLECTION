@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pedido · Painel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/painel">PAINEL</a>
+  <a class="btn ghost" href="/painel" style="color:inherit;border-color:currentColor">Voltar aos pedidos</a>
+</header>
+<main class="band"><div class="wrap">
+  <p class="small" id="loading">Carregando…</p>
+  <div id="app" hidden>
+    <div class="bar" style="justify-content:space-between;align-items:center">
+      <div><h1 class="code" id="code" style="font-size:clamp(36px,5vw,52px)"></h1><div class="small" id="when"></div></div>
+      <label style="min-width:220px">Status<select id="status"></select></label>
+    </div>
+    <div class="od" style="margin-top:20px">
+      <div style="display:grid;gap:20px">
+        <section class="card2"><h2>Itens</h2><div style="overflow-x:auto"><table><thead><tr><th>Bolsa</th><th>Qtd.</th><th>Preço</th><th>Subtotal</th><th>Lucro</th></tr></thead><tbody id="items"></tbody></table></div>
+          <div class="tot" id="tot"></div></section>
+        <section class="card2"><h2>Envio</h2>
+          <label>Código de rastreio<input id="tracking" maxlength="40" placeholder="Ex.: AB123456789BR" autocomplete="off"></label>
+          <div class="bar"><button id="saveTrack">Salvar rastreio</button><span class="small">O cliente vê o código em “Minha conta”.</span></div>
+        </section>
+      </div>
+      <div style="display:grid;gap:20px">
+        <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
+        <section class="card2"><h2>Endereço de entrega</h2><div id="addr" style="white-space:pre-line"></div><button class="ghost" id="copyAddr">Copiar endereço</button></section>
+        <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
+      </div>
+    </div>
+  </div>
+</div></main>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script>
+{
+const code=new URLSearchParams(location.search).get('code')||'';
+let S=null,O=null;
+async function load(){
+  try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
+  O=S.orders.find(o=>o.code===code);
+  if(!O){$('loading').textContent='Pedido não encontrado.';return}
+  $('loading').hidden=true;$('app').hidden=false;render();
+}
+function addrText(){return `${O.name}\n${O.address.replace(/ · /g,'\n')}\nCEP ${O.cep.replace(/^(\d{5})(\d{3})$/,'$1-$2')}`}
+function render(){
+  document.title=`${O.code} · Painel`;
+  $('code').textContent=O.code;
+  $('when').textContent=`${new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} · pagamento: ${O.pay}`;
+  $('status').innerHTML=S.status.map(s=>`<option ${s===O.status?'selected':''}>${esc(s)}</option>`).join('');
+  const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
+  $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
+    <td>${i.cost_cents?brl(i.qty*(i.price_cents-i.cost_cents)):'<span class="small">sem custo</span>'}</td></tr>`).join('');
+  $('tot').innerHTML=`<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit)}</span></div>`:''}`;
+  $('tracking').value=O.tracking||'';
+  const c=S.customers.find(x=>x.id===O.customer_id);
+  const wa=O.whatsapp.replace(/\D/g,'');
+  $('cli').innerHTML=`<b>${esc(O.name)}</b><div>${esc(O.whatsapp)}</div><div class="small">${esc(O.email||'')}</div>${c?`<div class="small">${c.orders} ${c.orders===1?'pedido':'pedidos'} · já comprou ${brl(c.spent)}</div>`:''}`;
+  $('addr').textContent=addrText();
+  const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');
+  const msgs=[
+    ['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix&&O.pay==='PIX'?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
+    ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${O.code} confirmado. Já estamos separando sua bolsa.`],
+    ['Pedido enviado',`Oi, ${first}! Seu pedido ${O.code} foi enviado.${O.tracking?` Código de rastreio: ${O.tracking}.`:''} Valeu pela compra!`],
+    ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${O.code}: `],
+  ];
+  const num=wa.length<=11?'55'+wa:wa;
+  $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${num}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
+}
+async function patch(body,msg){
+  try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}
+  catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
+}
+$('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
+$('saveTrack').addEventListener('click',()=>patch({tracking:$('tracking').value},'Rastreio salvo'));
+$('copyAddr').addEventListener('click',()=>navigator.clipboard.writeText(addrText()).then(()=>toast('Endereço copiado'),()=>toast('Selecione e copie')));
+load();
+}
+</script>
+</body>
+</html>

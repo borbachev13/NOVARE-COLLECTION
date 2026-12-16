@@ -32,6 +32,7 @@
       <button id="tPed" class="on">Pedidos</button>
       <button id="tProd">Produtos</button>
       <button id="tCat">Categorias</button>
+      <button id="tCli">Clientes</button>
       <button id="tCfg">Configurações</button>
     </div>
 
@@ -46,7 +47,14 @@
 
     <div id="pProd" hidden>
       <div class="bar" style="justify-content:space-between"><p class="note" style="margin:0;flex:1 1 280px">Para tirar uma bolsa da loja sem apagar, clique em “Editar” e desmarque “Mostrar na loja”. “Excluir” apaga de vez; os pedidos antigos continuam aqui.</p><a class="btn" href="/painel/produto">Adicionar produto</a></div>
+      <p class="note"><b>Arraste</b> as bolsas para mudar a ordem da vitrine (no celular, segure a bolsa e arraste; no teclado, selecione a linha e use as setas). A ordem salva sozinha.</p>
       <div id="prods"></div>
+    </div>
+
+    <div id="pCli" hidden>
+      <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label></div>
+      <p class="note">Se um cliente esquecer a senha, clique em “Senha provisória” e mande a senha gerada para ele pelo WhatsApp. Depois ele pode trocar em “Minha conta”.</p>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Endereço</th><th>Pedidos</th><th>Comprou</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
     </div>
 
     <div id="pCat" hidden>
@@ -101,13 +109,13 @@ function render(){
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
-  renderOrders();renderProds();renderCats();renderCfg();
+  renderOrders();renderProds();renderCats();renderClis();renderCfg();
 }
 
 function renderOrders(){
   const q=$('q').value.toLowerCase(),fs=$('fStatus').value;
   const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[o.code,o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)));
-  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><b>${esc(o.code)}</b></td>
+  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(o.code)}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div><div class="small">${esc(o.address)} · CEP ${esc(o.cep)}</div></td>
    <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay)}</td>
@@ -121,12 +129,22 @@ function renderProds(){
    const nPh=p.images.filter(safeImg).length,nV=p.images.filter(safeVid).length;
    const media=[nPh?`${nPh} ${nPh===1?'foto':'fotos'}`:'sem fotos',nV?`${nV} ${nV===1?'vídeo':'vídeos'}`:''].filter(Boolean).join(' · ');
    const margin=p.cost_cents?` · custo ${brl(p.cost_cents)} · lucro ${brl(p.price_cents-p.cost_cents)} (${p.price_cents?Math.round((p.price_cents-p.cost_cents)/p.price_cents*100):0}%)`:' · sem custo cadastrado';
-   return `<div class="prow">
+   return `<div class="prow" data-id="${p.id}" tabindex="0" aria-label="${esc(p.name)}. Arraste ou use as setas para mudar a posição.">
    <div class="th">${cover(p,'ph')}</div>
    <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(S.categories.find(c=>c.id===p.category_id)?.name||'Sem categoria')} · ${brl(p.price_cents)}${margin}</div>
    <div class="small">${st} · ${media} · ${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.unlimited?'ilimitado':s.qty}`).join(' · ')}</div></div>
-   <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${ix}">Excluir</button></div></div>`}).join('')
+   <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${p.id}">Excluir</button></div></div>`}).join('')
    :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
+}
+function renderClis(){
+  const q=$('qc').value.toLowerCase();
+  const list=S.customers.filter(c=>!q||[c.name,c.email,c.whatsapp].join(' ').toLowerCase().includes(q));
+  $('clis').innerHTML=list.length?list.map(c=>{const wa=c.whatsapp.replace(/\D/g,'');return `<tr><td><b>${esc(c.name)}</b><div class="small">desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}</div></td>
+   <td>${esc(c.email)}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
+   <td class="small">${esc(c.street)}, ${esc(c.number)}${c.complement?' – '+esc(c.complement):''} · ${esc(c.district)} · ${esc(c.city)}/${esc(c.uf)} · CEP ${esc(c.cep)}</td>
+   <td>${c.orders}</td><td>${brl(c.spent)}</td>
+   <td><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></td></tr>`}).join('')
+   :`<tr><td colspan="6">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
 }
 function renderCats(){
   $('cats').innerHTML=S.categories.length?S.categories.map(c=>{const n=S.products.filter(p=>p.category_id===c.id).length;return `<form class="crow" data-cat="${c.id}">
@@ -137,7 +155,7 @@ function renderCats(){
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
 function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cfg:'#configuracoes'};
+const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
 
@@ -173,7 +191,16 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(/^t(Ped|Prod|Cat|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(/^t(Ped|Prod|Cat|Cli|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(t.dataset.reset){
+    const c=S.customers.find(x=>x.id===+t.dataset.reset);
+    if(!confirm(`Gerar uma senha provisória para ${c.name}? A senha atual dele deixa de funcionar.`))return;
+    try{const r=await api('/api/admin/customers/reset',{method:'POST',body:{id:c.id}});
+      t.outerHTML=`<span class="small">Senha provisória: <b>${esc(r.password)}</b></span> <button class="mini" data-copytxt="${esc(r.password)}">Copiar</button>`}
+    catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
+  if(t.dataset.copytxt){navigator.clipboard.writeText(t.dataset.copytxt).then(()=>toast('Copiado'),()=>toast('Selecione e copie'));return}
   if(t.dataset.delcat){
     const c=S.categories.find(x=>x.id===+t.dataset.delcat),n=S.products.filter(p=>p.category_id===c.id).length;
     if(!confirm(`Remover a categoria “${c.name}”?${n?` As ${n} bolsas dela ficam sem categoria (não são apagadas).`:''}`))return;
@@ -184,16 +211,37 @@ document.addEventListener('click',async e=>{
   if(t.id==='reload')load();
   if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
   if(t.dataset.del!==undefined){
-    const p=S.products[t.dataset.del];
+    const p=S.products.find(x=>x.id===+t.dataset.del);
     if(!confirm(`Excluir “${p.name}” de vez? O estoque, as fotos e os vídeos dela somem e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
     try{await api('/api/admin/products',{method:'DELETE',body:{id:p.id}});toast(`${p.name} excluída`);load()}
     catch(err){if(err.status===401)showLogin(true);toast(err.message)}
   }
 });
 $('q').addEventListener('input',()=>S&&renderOrders());
+$('qc').addEventListener('input',()=>S&&renderClis());
+
+// Arrastar as bolsas para ordenar a vitrine (mouse, dedo ou setas do teclado).
+async function saveOrder(){
+  const ids=[...document.querySelectorAll('#prods .prow')].map(r=>+r.dataset.id);
+  S.products.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+  try{await api('/api/admin/products/order',{method:'PUT',body:{ids}});toast('Ordem da vitrine salva')}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message);load()}
+}
+{
+  const box=$('prods');
+  makeSortable(box,'.prow',els=>{if(els.map(r=>+r.dataset.id).join()!==S.products.map(p=>p.id).join())saveOrder()},{axis:'y'});
+  box.addEventListener('keydown',e=>{
+    const r=e.target.closest('.prow');if(!r||e.target!==r)return;
+    const d={ArrowUp:-1,ArrowDown:1}[e.key];if(!d)return;e.preventDefault();
+    const sib=d<0?r.previousElementSibling:r.nextElementSibling;if(!sib)return;
+    box.insertBefore(r,d<0?sib:sib.nextSibling);r.focus();saveOrder();
+  });
+}
 $('fStatus').addEventListener('change',()=>S&&renderOrders());
 setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
-{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);if(t)setTab(t)}
+const tabFromHash=()=>{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ped')};
+if(location.hash)tabFromHash();
+window.addEventListener('hashchange',tabFromHash);
 load();
 }
 </script>
