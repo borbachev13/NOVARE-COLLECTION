@@ -27,6 +27,7 @@
           <div class="tot" id="tot"></div></section>
         <section class="card2"><h2>Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
           <p class="small">Quando separar o pedido, mude o status para “Pronto para retirada” e avise o cliente pelo botão do WhatsApp. Depois que ele retirar, marque “Retirado”.</p></section>
+        <section class="card2"><h2>Excluir venda</h2><p class="small">Apaga o pedido de vez. Se ele não estiver cancelado, as bolsas voltam para o estoque. Não dá para desfazer.</p><button class="ghost danger" id="delOrder">Excluir este pedido</button></section>
       </div>
       <div style="display:grid;gap:20px">
         <section class="card2"><h2>Pagamento</h2><div id="payInfo"></div><button class="ghost" id="togglePaid"></button></section>
@@ -49,8 +50,8 @@ async function load(){
   $('loading').hidden=true;$('app').hidden=false;render();
 }
 function render(){
-  document.title=`${O.code} · Painel`;
-  $('code').textContent=O.code;
+  document.title=`Pedido ${num(O.code)} · Painel`;
+  $('code').textContent='Pedido '+num(O.code);
   $('when').textContent=new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
   const fi=O.pay==='Fiado';
   $('payInfo').innerHTML=`<div style="font-size:20px"><b>${fi?'Fiado':O.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX'}</b></div>
@@ -70,20 +71,25 @@ function render(){
   const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');
   const msgs=[
     O.pay==='Fiado'
-      ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` Se quiser acertar por PIX, a chave é ${S.cfg.pix}.`:''}`]
-      :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
-    ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${O.code} confirmado. Já estamos separando sua bolsa.`],
-    ['Pronto para retirada',`Oi, ${first}! Seu pedido ${O.code} está pronto para retirada.${S.cfg.pickup?` Local e horário: ${S.cfg.pickup}`:''} É só informar o código do pedido. Valeu pela compra!`],
-    ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${O.code}: `],
+      ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` Se quiser acertar por PIX, a chave é ${S.cfg.pix}.`:''}`]
+      :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
+    ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${num(O.code)} confirmado. Já estamos separando sua bolsa.`],
+    ['Pronto para retirada',`Oi, ${first}! Seu pedido ${num(O.code)} está pronto para retirada.${S.cfg.pickup?` Local e horário: ${S.cfg.pickup}`:''} É só informar o código do pedido. Valeu pela compra!`],
+    ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${num(O.code)}: `],
   ];
-  const num=wa.length<=11?'55'+wa:wa;
-  $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${num}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
+  const waN=wa.length<=11?'55'+wa:wa;
+  $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${waN}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
 }
 async function patch(body,msg){
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
 }
 $('togglePaid').addEventListener('click',()=>patch({paid:!O.paid},O.paid?'Pagamento desmarcado':'Marcado como pago'));
+$('delOrder').addEventListener('click',async()=>{
+  if(!confirm(`Excluir o pedido ${num(O.code)} de ${O.name} (${brl(O.total_cents)}) de vez? Não dá para desfazer.`))return;
+  try{await api('/api/admin/orders',{method:'DELETE',body:{code:O.code}});location.href='/painel'}
+  catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
+});
 $('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
 load();
 }

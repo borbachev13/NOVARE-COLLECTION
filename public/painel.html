@@ -38,11 +38,11 @@
 
     <div id="pPed">
       <div class="bar">
-        <label>Buscar<input id="q" placeholder="Código, nome ou WhatsApp"></label>
+        <label>Buscar<input id="q" placeholder="Número do pedido, nome ou WhatsApp"></label>
         <label>Status<select id="fStatus"><option value="">Todos</option></select></label>
         <a class="btn ghost" href="/api/admin/orders.csv">Baixar CSV</a>
       </div>
-      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Código</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th></tr></thead><tbody id="orders"></tbody></table></div>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th><th></th></tr></thead><tbody id="orders"></tbody></table></div>
     </div>
 
     <div id="pProd" hidden>
@@ -118,13 +118,13 @@ function render(){
 
 function renderOrders(){
   const q=$('q').value.toLowerCase(),fs=$('fStatus').value;
-  const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[o.code,o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)));
-  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(o.code)}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
+  const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[num(o.code),o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)||o.code===q.replace(/^#/,'')));
+  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
    <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay==='WhatsApp'?'Combinado':o.pay)}${o.status==='Cancelado'?'':o.paid?'<div class="small">pago</div>':`<div class="small ${o.pay==='Fiado'?'owe':''}">${o.pay==='Fiado'?'em aberto':'não pago'}</div>`}</td>
-   <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(o.code)}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td></tr>`).join('')
-   :`<tr><td colspan="7">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
+   <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(num(o.code))}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td><td><button class="ghost danger mini" data-delorder="${esc(o.code)}">Excluir</button></td></tr>`).join('')
+   :`<tr><td colspan="8">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
 }
 
 function renderProds(){
@@ -202,6 +202,13 @@ document.addEventListener('change',async e=>{
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
   if(/^t(Ped|Prod|Cat|Cli|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(t.dataset.delorder){
+    const o=S.orders.find(x=>x.code===t.dataset.delorder);
+    if(!confirm(`Excluir o pedido ${num(o.code)} de ${o.name} (${brl(o.total_cents)}) de vez?${o.status!=='Cancelado'?' As bolsas voltam para o estoque.':''} Não dá para desfazer.`))return;
+    try{await api('/api/admin/orders',{method:'DELETE',body:{code:o.code}});toast(`Pedido ${num(o.code)} excluído`);load()}
+    catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
   if(t.dataset.reset){
     const c=S.customers.find(x=>x.id===+t.dataset.reset);
     if(!confirm(`Gerar uma senha provisória para ${c.name}? A senha atual dele deixa de funcionar.`))return;

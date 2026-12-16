@@ -79,6 +79,21 @@ CREATE TABLE IF NOT EXISTS order_items(
   // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
   if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
     db.exec("UPDATE orders SET paid=1 WHERE status IN ('Pago','Pronto para retirada','Retirado','Enviado','Entregue')");
+  // Códigos antigos (NVR-XXXXX) viram números, na ordem em que os pedidos foram feitos.
+  // As chaves entre pedido e itens só são conferidas no fim (defer_foreign_keys). Se algo falhar,
+  // nada muda e o servidor sobe mesmo assim.
+  if (db.prepare("SELECT 1 FROM orders WHERE code GLOB '*[^0-9]*' LIMIT 1").get()) {
+    try {
+      db.exec('BEGIN; PRAGMA defer_foreign_keys=ON;');
+      db.prepare('SELECT code FROM orders ORDER BY created_at, rowid').all().forEach((o, i) => {
+        db.prepare('UPDATE orders SET code=? WHERE code=?').run(`tmp-${i + 1}`, o.code);
+        db.prepare('UPDATE order_items SET order_code=? WHERE order_code=?').run(`tmp-${i + 1}`, o.code);
+      });
+      db.exec("UPDATE orders SET code=substr(code,5) WHERE code LIKE 'tmp-%'");
+      db.exec("UPDATE order_items SET order_code=substr(order_code,5) WHERE order_code LIKE 'tmp-%'");
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} console.error('Renumeração dos pedidos não feita:', e.message); }
+  }
   // Status antigos de envio viram os de retirada.
   db.exec("UPDATE orders SET status='Pronto para retirada' WHERE status='Enviado'");
   db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
@@ -208,12 +223,9 @@ async function readJson(req) {
   try { return b.length ? JSON.parse(b) : {}; } catch { throw new HttpError(400, 'JSON inválido'); }
 }
 const str = (v, max, req = true, label = '') => { const s = String(v ?? '').trim(); if (req && !s) bad(label ? `Preencha: ${label}` : 'Preencha todos os campos obrigatórios'); return s.slice(0, max); };
-function newCode() {
-  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c;
-  do { c = 'NVR-' + Array.from(crypto.randomBytes(5), b => a[b % a.length]).join(''); }
-  while (db.prepare('SELECT 1 FROM orders WHERE code=?').get(c));
-  return c;
-}
+// Pedidos numerados em sequência (1, 2, 3…): o próximo é o maior número existente + 1.
+// Se todos os pedidos forem excluídos, a numeração recomeça do 1.
+const newCode = () => String(db.prepare('SELECT COALESCE(MAX(CAST(code AS INTEGER)),0)+1 n FROM orders').get().n);
 function changeStock(code, dir) { // dir -1 devolve, +1 retira
   for (const i of db.prepare('SELECT * FROM order_items WHERE order_code=?').all(code))
     db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE MAX(0,qty-?) END, sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
@@ -354,6 +366,19 @@ const routes = {
       }
       if (b.paid !== undefined) db.prepare('UPDATE orders SET paid=? WHERE code=?').run(b.paid ? 1 : 0, o.code);
       if (b.tracking !== undefined) db.prepare('UPDATE orders SET tracking=? WHERE code=?').run(str(b.tracking, 40, false).toUpperCase(), o.code);
+      return { ok: true };
+    });
+  },
+
+  // Exclui uma venda de vez. Se ela não estava cancelada, as bolsas voltam para o estoque.
+  'DELETE /api/admin/orders': async req => {
+    const code = String((await readJson(req)).code);
+    return tx(() => {
+      const o = db.prepare('SELECT * FROM orders WHERE code=?').get(code);
+      if (!o) throw new HttpError(404, 'Pedido não encontrado');
+      if (o.status !== 'Cancelado') changeStock(o.code, -1);
+      db.prepare('DELETE FROM order_items WHERE order_code=?').run(code);
+      db.prepare('DELETE FROM orders WHERE code=?').run(code);
       return { ok: true };
     });
   },

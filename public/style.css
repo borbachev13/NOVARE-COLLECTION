@@ -233,3 +233,6 @@ header .btn.ghost.hbtn{color:var(--bg);border-color:var(--bg)}
 .qty.big button{min-width:48px;min-height:48px;font-size:20px}
 .qty.big span{min-width:40px;text-align:center;font-weight:700;font-size:20px}
 .owe{color:var(--red2);font-weight:700}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.kpis b{font-size:clamp(26px,2.6vw,38px);white-space:nowrap}
+@media(max-width:600px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.kpis b{font-size:clamp(20px,6vw,26px)}}

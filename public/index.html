@@ -323,7 +323,7 @@ async function renderConta(){
   $('meName').value=me.name;$('meWa').value=me.whatsapp;$('meEmail').value=me.email;
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
     const fi=o.pay==='Fiado',steps=fi?STEP_FIADO:STEP,si=fi?fiadoIdx(o.status):STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
-    return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">${esc(o.code)}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>
+    return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">Pedido ${esc(num(o.code))}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>
      <div class="small">${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} · <span class="${o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado'?'owe':''}">${esc(payLabel(o))}</span></div>
      ${o.status==='Cancelado'?'':`<ol class="steps2" style="grid-template-columns:repeat(${steps.length},minmax(0,1fr))">${steps.map((s,k)=>`<li class="${k<=si?'done':''}">${s}</li>`).join('')}</ol>`}
      <div>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'} · ${brl(i.price_cents*i.qty)}`).join('<br>')}</div>
@@ -331,7 +331,7 @@ async function renderConta(){
      ${['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
      ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix?`<div class="ok"><div>Pague via PIX e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div></div>`:''}
-     ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+o.code)}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
+     ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+num(o.code))}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
     </article>`}).join(''):'<p>Você ainda não fez pedidos. <a href="/">Ver as bolsas</a></p>';
 }
 $('fMe').addEventListener('submit',async e=>{
@@ -351,7 +351,7 @@ $('logoutBtn').addEventListener('click',async()=>{await api('/api/conta/sair',{m
 const waNum=w=>w.length<=11?'55'+w:w;
 // Mensagem com o pedido completo, para o cliente mandar à loja pelo WhatsApp.
 function orderMsg(o){
-  return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${o.code}`,o.customer?`*Nome:* ${o.customer}`:'','',
+  return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${num(o.code)}`,o.customer?`*Nome:* ${o.customer}`:'','',
     '*Itens:*',...(o.lines||[]).map(l=>`• ${l.qty}x ${l.name}${l.size?` (${l.size})`:''} · ${brl(l.qty*l.price)}`),'',
     `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,'*Retirada:* no local da loja'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
 }
@@ -366,7 +366,7 @@ function renderCart(){
   const b=$('cartBody');
   if(stage==='done'&&lastOrder){
     const o=lastOrder,wa=(o.whatsapp||'').replace(/\D/g,'');
-    b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">${esc(o.code)}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
+    b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">Pedido ${esc(num(o.code))}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
     ${o.pay==='Fiado'?'<div>Pedido no <b>fiado</b>. O pagamento fica em aberto e você acerta direto com a loja.</div>'
       :o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button data-copy="${esc(o.pix)}">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
     ${wa?`<a class="btn" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent(orderMsg(o))}" target="_blank" rel="noopener">Enviar pedido para a loja</a>`:''}
