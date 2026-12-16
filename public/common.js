@@ -26,6 +26,15 @@ function art(){
 // Capa (miniatura da primeira foto; vídeos não viram capa) ou o desenho.
 function cover(p,cls='',img){const u=safeImg(img)||(p.images||[]).map(safeImg).find(Boolean);return u?`<img class="${cls}" src="${thumb(u)}" alt="${esc(p.name)}" loading="lazy" decoding="async">`:art()}
 
+/* Aviso de "pedido pronto para retirada" pelo WhatsApp do cliente (painel e página do pedido). */
+function readyLink(o,cfg){
+  const w=String(o.whatsapp||'').replace(/\D/g,'');if(w.length<10)return '';
+  const first=String(o.name||'').split(' ')[0];
+  const pickup=String(cfg.pickup||'').trim().replace(/\s*\n\s*/g,' – ');
+  const msg=`Oi, ${first}! Seu pedido ${num(o.code)} está pronto para retirada.${pickup?` Local e horário: ${pickup}.`:''} É só informar o número do pedido.${o.pay==='Fiado'&&!o.paid?' O pagamento fica no fiado, como combinado.':''} Valeu pela compra!`;
+  return `https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
+}
+const canReady=o=>!['Retirado','Cancelado'].includes(o.status);
 new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
 /* Arrastar para reordenar. Mouse: clicar e arrastar. Dedo: segurar meio segundo e arrastar
    (um toque rápido rola a página normalmente). onDrop recebe os elementos na nova ordem. */

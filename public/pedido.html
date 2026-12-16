@@ -19,14 +19,14 @@
   <div id="app" hidden>
     <div class="bar" style="justify-content:space-between;align-items:center">
       <div><h1 class="code" id="code" style="font-size:clamp(36px,5vw,52px)"></h1><div class="small" id="when"></div></div>
-      <label style="min-width:220px">Status<select id="status"></select></label>
+      <div class="bar" style="align-items:end"><label style="min-width:220px">Status<select id="status"></select></label><a class="btn ready" id="readyBtn" target="_blank" rel="noopener" hidden>Avisar o cliente que está pronto</a></div>
     </div>
     <div class="od" style="margin-top:20px">
       <div style="display:grid;gap:20px">
         <section class="card2"><h2>Itens</h2><div style="overflow-x:auto"><table><thead><tr><th>Bolsa</th><th>Qtd.</th><th>Preço</th><th>Subtotal</th><th>Lucro</th></tr></thead><tbody id="items"></tbody></table></div>
           <div class="tot" id="tot"></div></section>
         <section class="card2"><h2>Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
-          <p class="small">Quando separar o pedido, mude o status para “Pronto para retirada” e avise o cliente pelo botão do WhatsApp. Depois que ele retirar, marque “Retirado”.</p></section>
+          <p class="small">Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.</p></section>
         <section class="card2"><h2>Excluir venda</h2><p class="small">Apaga o pedido de vez. Se ele não estiver cancelado, as bolsas voltam para o estoque. Não dá para desfazer.</p><button class="ghost danger" id="delOrder">Excluir este pedido</button></section>
       </div>
       <div style="display:grid;gap:20px">
@@ -74,10 +74,10 @@ function render(){
       ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` Se quiser acertar por PIX, a chave é ${S.cfg.pix}.`:''}`]
       :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
     ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${num(O.code)} confirmado. Já estamos separando sua bolsa.`],
-    ['Pronto para retirada',`Oi, ${first}! Seu pedido ${num(O.code)} está pronto para retirada.${S.cfg.pickup?` Local e horário: ${S.cfg.pickup}`:''} É só informar o código do pedido. Valeu pela compra!`],
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${num(O.code)}: `],
   ];
   const waN=wa.length<=11?'55'+wa:wa;
+  const rl=canReady(O)?readyLink(O,S.cfg):'';$('readyBtn').hidden=!rl;if(rl){$('readyBtn').href=rl;$('readyBtn').textContent=O.status==='Pronto para retirada'?'Avisar o cliente de novo':'Avisar o cliente que está pronto'}
   $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${waN}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
 }
 async function patch(body,msg){
@@ -90,6 +90,8 @@ $('delOrder').addEventListener('click',async()=>{
   try{await api('/api/admin/orders',{method:'DELETE',body:{code:O.code}});location.href='/painel'}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
 });
+// O botão abre o WhatsApp do cliente (link normal) e marca o pedido como pronto.
+$('readyBtn').addEventListener('click',()=>{if(O.status!=='Pronto para retirada')patch({status:'Pronto para retirada'},'Pedido pronto para retirada')});
 $('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
 load();
 }
