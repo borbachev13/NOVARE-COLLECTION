@@ -19,7 +19,10 @@ const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
 const STATUS = ['Aguardando pagamento', 'Pago', 'Enviado', 'Entregue', 'Cancelado'];
 const TYPES = ['tote', 'ombro', 'transversal', 'mochila', 'clutch', 'pochete'];
-const IMG_RE = /^\/img\/[a-f0-9]{32}\.(jpg|png|webp)$/;
+// Fotos ficam em /img/..., vídeos em /vid/... (os dois na pasta uploads do volume).
+const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
+const MAX_PHOTOS = 8, MAX_VIDEOS = 2;
+const PHOTO_LIMIT = 8 * 1024 * 1024, VIDEO_LIMIT = 60 * 1024 * 1024;
 
 if (!ADMIN_PASSWORD) {
   console.error('Defina a senha do painel: ADMIN_PASSWORD=suasenha node server.js');
@@ -53,6 +56,11 @@ CREATE TABLE IF NOT EXISTS order_items(
   const have = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
   for (const [col, def] of [['description', "TEXT NOT NULL DEFAULT ''"], ['material', "TEXT NOT NULL DEFAULT ''"], ['dimensions', "TEXT NOT NULL DEFAULT ''"], ['images', "TEXT NOT NULL DEFAULT '[]'"]])
     if (!have.includes(col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${def}`);
+  if (!have.includes('cost_cents')) db.exec('ALTER TABLE products ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
+  // Estoque ilimitado por variação.
+  if (!db.prepare('PRAGMA table_info(stock)').all().some(c => c.name === 'unlimited')) db.exec('ALTER TABLE stock ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0');
+  // Custo de cada item no momento da venda, para calcular o lucro.
+  if (!db.prepare('PRAGMA table_info(order_items)').all().some(c => c.name === 'cost_cents')) db.exec('ALTER TABLE order_items ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
 }
 
 const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '' };
@@ -61,13 +69,13 @@ for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE I
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
 if (db.prepare('SELECT COUNT(*) n FROM products').get().n === 0) {
   const seed = [
-    ['Bolsa Tote Couro', 'tote', '#8a4b2d', 38990, 'Tote ampla com alças reforçadas, cabe notebook de 14". Forro interno com bolso de zíper.', 'Couro legítimo', '30 x 38 x 12 cm', { Caramelo: 6, Preto: 8 }],
-    ['Transversal Mini', 'transversal', '#111111', 22990, 'Compacta, com alça regulável e fecho magnético. Cabe celular, carteira e chaves.', 'Couro sintético', '16 x 22 x 6 cm', { Único: 12 }],
-    ['Mochila Urbana', 'mochila', '#2f3a2f', 34990, 'Mochila com bolso frontal, compartimento acolchoado e alças ajustáveis.', 'Nylon resinado', '42 x 30 x 14 cm', { Único: 7 }],
-    ['Clutch Noite', 'clutch', '#ff3b1f', 17990, 'Clutch de mão com alça de corrente removível.', 'Couro sintético', '13 x 24 x 4 cm', { Único: 10 }],
+    ['Bolsa Tote Couro', 'tote', '#8a4b2d', 38990, 'Tote ampla com alças reforçadas, cabe notebook de 14". Forro interno com bolso de zíper.', { Caramelo: 6, Preto: 8 }],
+    ['Transversal Mini', 'transversal', '#111111', 22990, 'Compacta, com alça regulável e fecho magnético. Cabe celular, carteira e chaves.', { Único: 12 }],
+    ['Mochila Urbana', 'mochila', '#2f3a2f', 34990, 'Mochila com bolso frontal, compartimento acolchoado e alças ajustáveis.', { Único: 7 }],
+    ['Clutch Noite', 'clutch', '#ff3b1f', 17990, 'Clutch de mão com alça de corrente removível.', { Único: 10 }],
   ];
-  seed.forEach(([name, type, color, price, desc, mat, dim, st], i) => {
-    const { lastInsertRowid: id } = db.prepare('INSERT INTO products(name,type,color,price_cents,position,description,material,dimensions) VALUES(?,?,?,?,?,?,?,?)').run(name, type, color, price, i, desc, mat, dim);
+  seed.forEach(([name, type, color, price, desc, st], i) => {
+    const { lastInsertRowid: id } = db.prepare('INSERT INTO products(name,type,color,price_cents,position,description) VALUES(?,?,?,?,?,?)').run(name, type, color, price, i, desc);
     for (const [s, q] of Object.entries(st)) db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?)').run(id, s, q);
   });
 }
@@ -77,19 +85,20 @@ function tx(fn) {
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 const getCfg = () => Object.fromEntries(db.prepare('SELECT k,v FROM config').all().map(r => [r.k, r.v]));
-const parseImgs = s => { try { const a = JSON.parse(s); return Array.isArray(a) ? a.filter(x => IMG_RE.test(x)) : []; } catch { return []; } };
+const parseImgs = s => { try { const a = JSON.parse(s); return Array.isArray(a) ? a.filter(x => MEDIA_RE.test(x)) : []; } catch { return []; } };
 function getProducts(all) {
   const ps = db.prepare(`SELECT * FROM products ${all ? '' : 'WHERE active=1'} ORDER BY position, id`).all();
   const st = db.prepare('SELECT * FROM stock WHERE product_id=? ORDER BY rowid');
   return ps.map(p => ({
     id: p.id, name: p.name, type: p.type, color: p.color, price_cents: p.price_cents, active: !!p.active,
-    description: p.description, material: p.material, dimensions: p.dimensions, images: parseImgs(p.images),
-    stock: st.all(p.id).map(s => ({ size: s.size, qty: s.qty, sold: s.sold })),
+    description: p.description, images: parseImgs(p.images),
+    ...(all ? { cost_cents: p.cost_cents } : {}), // o custo só vai para o painel, nunca para a loja
+    stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited })),
   }));
 }
 function getOrders() {
   const os = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
-  const it = db.prepare('SELECT product_id,name,size,qty,price_cents FROM order_items WHERE order_code=?');
+  const it = db.prepare('SELECT product_id,name,size,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
   return os.map(o => ({ ...o, items: it.all(o.code) }));
 }
 const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
@@ -128,7 +137,7 @@ function passOk(p) {
 }
 
 /* ---------- http ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.ico': 'image/x-icon' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' };
 function send(res, code, body, extra = {}) {
   const json = typeof body !== 'string';
@@ -159,7 +168,7 @@ function newCode() {
 }
 function changeStock(code, dir) { // dir -1 devolve, +1 retira
   for (const i of db.prepare('SELECT * FROM order_items WHERE order_code=?').all(code))
-    db.prepare('UPDATE stock SET qty=MAX(0,qty-?), sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
+    db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE MAX(0,qty-?) END, sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
 }
 
 const routes = {
@@ -186,14 +195,14 @@ const routes = {
         const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(+it.id);
         const s = p && db.prepare('SELECT * FROM stock WHERE product_id=? AND size=?').get(p.id, String(it.size));
         if (!p || !s) bad('Produto indisponível. Recarregue a página.');
-        if (s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
-        db.prepare('UPDATE stock SET qty=qty-?, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
-        lines.push({ product_id: p.id, name: p.name, size: s.size, qty, price_cents: p.price_cents });
+        if (!s.unlimited && s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
+        db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE qty-? END, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
+        lines.push({ product_id: p.id, name: p.name, size: s.size, qty, price_cents: p.price_cents, cost_cents: p.cost_cents });
       }
       const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
       const code = newCode();
       db.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(code, Date.now(), o.name, o.whatsapp, o.email, o.cep.replace(/\D/g, ''), o.address, pay, 0, total, STATUS[0]);
-      for (const l of lines) db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents);
+      for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents, l.cost_cents);
       return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp };
     });
   },
@@ -225,17 +234,21 @@ const routes = {
     });
   },
 
-  // Recebe uma foto (corpo cru, JPEG/PNG/WebP, até 8 MB) e devolve o endereço dela.
+  // Recebe uma foto (JPEG/PNG/WebP, até 8 MB) ou um vídeo (MP4/WebM/MOV, até 60 MB) e devolve o endereço.
   'POST /api/admin/upload': async req => {
-    const buf = await readBody(req, 8 * 1024 * 1024);
+    const isVideo = (req.headers['content-type'] || '').startsWith('video/');
+    const buf = await readBody(req, isVideo ? VIDEO_LIMIT : PHOTO_LIMIT);
     let ext = '';
     if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ext = 'jpg';
     else if (buf.subarray(0, 4).toString('hex') === '89504e47') ext = 'png';
     else if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') ext = 'webp';
-    if (!ext) bad('Envie uma foto em JPG, PNG ou WebP');
+    else if (buf.subarray(4, 8).toString() === 'ftyp') ext = buf.subarray(8, 12).toString() === 'qt  ' ? 'mov' : 'mp4';
+    else if (buf.subarray(0, 4).toString('hex') === '1a45dfa3') ext = 'webm';
+    const video = ['mp4', 'mov', 'webm'].includes(ext);
+    if (!ext || video !== isVideo) bad(isVideo ? 'Envie um vídeo em MP4, MOV ou WebM' : 'Envie uma foto em JPG, PNG ou WebP');
     const name = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
     fs.writeFileSync(path.join(UPLOADS, name), buf);
-    return { url: `/img/${name}` };
+    return { url: `/${video ? 'vid' : 'img'}/${name}` };
   },
 
   'PUT /api/admin/products': async req => {
@@ -243,27 +256,31 @@ const routes = {
     const name = str(b.name, 80), type = TYPES.includes(b.type) ? b.type : 'tote';
     const color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#888888';
     const price = Math.round(+b.price_cents); if (!(price >= 0)) bad('Preço inválido');
-    const description = str(b.description, 4000, false), material = str(b.material, 120, false), dimensions = str(b.dimensions, 120, false);
-    const images = JSON.stringify((Array.isArray(b.images) ? b.images : []).filter(u => IMG_RE.test(u)).slice(0, 8));
-    const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({ size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)) }));
+    const cost = Math.max(0, Math.round(+b.cost_cents || 0));
+    const description = str(b.description, 4000, false);
+    const media = (Array.isArray(b.images) ? b.images : []).filter(u => MEDIA_RE.test(u));
+    if (media.filter(u => u.startsWith('/img/')).length > MAX_PHOTOS) bad(`No máximo ${MAX_PHOTOS} fotos`);
+    if (media.filter(u => u.startsWith('/vid/')).length > MAX_VIDEOS) bad(`No máximo ${MAX_VIDEOS} vídeos`);
+    const images = JSON.stringify(media);
+    const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({ size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)), unlimited: s.unlimited ? 1 : 0 }));
     if (!variants.length) bad('Cadastre pelo menos uma variação');
     if (new Set(variants.map(v => v.size.toLowerCase())).size !== variants.length) bad('Há variações com o mesmo nome');
     const out = tx(() => {
       let id = +b.id;
       if (id) {
         if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
-        db.prepare('UPDATE products SET name=?,type=?,color=?,price_cents=?,active=?,description=?,material=?,dimensions=?,images=? WHERE id=?')
-          .run(name, type, color, price, b.active === false ? 0 : 1, description, material, dimensions, images, id);
+        db.prepare('UPDATE products SET name=?,type=?,color=?,price_cents=?,cost_cents=?,active=?,description=?,images=? WHERE id=?')
+          .run(name, type, color, price, cost, b.active === false ? 0 : 1, description, images, id);
       } else {
         const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM products').get().p;
-        id = Number(db.prepare('INSERT INTO products(name,type,color,price_cents,position,active,description,material,dimensions,images) VALUES(?,?,?,?,?,?,?,?,?,?)')
-          .run(name, type, color, price, pos, b.active === false ? 0 : 1, description, material, dimensions, images).lastInsertRowid);
+        id = Number(db.prepare('INSERT INTO products(name,type,color,price_cents,cost_cents,position,active,description,images) VALUES(?,?,?,?,?,?,?,?,?)')
+          .run(name, type, color, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
       }
       const keep = variants.map(v => v.size);
       for (const s of db.prepare('SELECT size FROM stock WHERE product_id=?').all(id))
         if (!keep.includes(s.size)) db.prepare('DELETE FROM stock WHERE product_id=? AND size=?').run(id, s.size);
       for (const v of variants)
-        db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty').run(id, v.size, v.qty);
+        db.prepare('INSERT INTO stock(product_id,size,qty,unlimited) VALUES(?,?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty, unlimited=excluded.unlimited').run(id, v.size, v.qty, v.unlimited);
       return { id };
     });
     cleanUploads();
@@ -309,10 +326,29 @@ function serveFile(res, file, cache) {
     res.end(data);
   });
 }
+// Vídeos são enviados em pedaços (Range), como o Safari do iPhone exige.
+function serveVideo(req, res, file) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, 'Não encontrado');
+    const head = { ...HEADERS, 'Content-Type': MIME[path.extname(file)], 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=31536000, immutable' };
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (!m || (m[1] === '' && m[2] === '')) {
+      res.writeHead(200, { ...head, 'Content-Length': st.size });
+      return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res);
+    }
+    let start = m[1] === '' ? Math.max(0, st.size - +m[2]) : +m[1];
+    let end = m[1] !== '' && m[2] !== '' ? Math.min(+m[2], st.size - 1) : st.size - 1;
+    if (start > end || start >= st.size) { res.writeHead(416, { ...head, 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file, { start, end }).pipe(res);
+  });
+}
 function serveStatic(req, res, pathname) {
-  if (pathname.startsWith('/img/')) {
-    if (!IMG_RE.test(pathname)) return send(res, 404, 'Não encontrado');
-    return serveFile(res, path.join(UPLOADS, pathname.slice(5)), 'public, max-age=31536000, immutable');
+  if (pathname.startsWith('/img/') || pathname.startsWith('/vid/')) {
+    if (!MEDIA_RE.test(pathname)) return send(res, 404, 'Não encontrado');
+    const file = path.join(UPLOADS, pathname.slice(5));
+    return pathname.startsWith('/vid/') ? serveVideo(req, res, file) : serveFile(res, file, 'public, max-age=31536000, immutable');
   }
   const p = PAGES[pathname] ? '/' + PAGES[pathname] : pathname;
   const file = path.normalize(path.join(PUBLIC, p));

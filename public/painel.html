@@ -82,8 +82,12 @@ function render(){
   $('storageWarn').hidden=S.storage?.ok!==false;
   const valid=S.orders.filter(o=>o.status!=='Cancelado'),waiting=valid.filter(o=>o.status==='Aguardando pagamento');
   const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
-  $('kpis').innerHTML=[[brl(sum(valid)-sum(waiting)),'Faturamento confirmado'],[brl(sum(waiting)),'Aguardando pagamento'],[valid.length,'Pedidos ativos'],
-    [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Bolsas vendidas'],[S.products.filter(p=>p.active).reduce((a,p)=>a+p.stock.reduce((b,s)=>b+s.qty,0),0),'Bolsas em estoque']]
+  const paid=valid.filter(o=>o.status!=='Aguardando pagamento');
+  const profit=paid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty*(i.price_cents-(i.cost_cents||0)),0),0);
+  const act=S.products.filter(p=>p.active),inf=act.some(unlimited);
+  const stockN=act.reduce((a,p)=>a+p.stock.reduce((b,s)=>b+(s.unlimited?0:s.qty),0),0);
+  $('kpis').innerHTML=[[brl(sum(paid)),'Faturamento confirmado'],[brl(profit),'Lucro confirmado'],[brl(sum(waiting)),'Aguardando pagamento'],[valid.length,'Pedidos ativos'],
+    [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Bolsas vendidas'],[stockN+(inf?' + ∞':''),'Bolsas em estoque']]
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
@@ -102,10 +106,15 @@ function renderOrders(){
 }
 
 function renderProds(){
-  $('prods').innerHTML=S.products.length?S.products.map((p,ix)=>{const st=p.stock.reduce((a,s)=>a+s.qty,0);return `<div class="prow">
+  $('prods').innerHTML=S.products.length?S.products.map((p,ix)=>{
+   const st=unlimited(p)?'estoque ilimitado':`${p.stock.reduce((a,s)=>a+s.qty,0)} em estoque`;
+   const nPh=p.images.filter(safeImg).length,nV=p.images.filter(safeVid).length;
+   const media=[nPh?`${nPh} ${nPh===1?'foto':'fotos'}`:'sem fotos',nV?`${nV} ${nV===1?'vídeo':'vídeos'}`:''].filter(Boolean).join(' · ');
+   const margin=p.cost_cents?` · custo ${brl(p.cost_cents)} · lucro ${brl(p.price_cents-p.cost_cents)} (${p.price_cents?Math.round((p.price_cents-p.cost_cents)/p.price_cents*100):0}%)`:' · sem custo cadastrado';
+   return `<div class="prow">
    <div class="th">${cover(p,'ph')}</div>
-   <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')} · ${brl(p.price_cents)} · ${st} em estoque · ${p.images.length} ${p.images.length===1?'foto':'fotos'}</div>
-   <div class="small">${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.qty}`).join(' · ')}</div></div>
+   <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')} · ${brl(p.price_cents)}${margin}</div>
+   <div class="small">${st} · ${media} · ${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.unlimited?'ilimitado':s.qty}`).join(' · ')}</div></div>
    <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${ix}">Excluir</button></div></div>`}).join('')
    :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
 }
@@ -142,7 +151,7 @@ document.addEventListener('click',async e=>{
   if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
   if(t.dataset.del!==undefined){
     const p=S.products[t.dataset.del];
-    if(!confirm(`Excluir “${p.name}” de vez? O estoque e as fotos dela somem e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
+    if(!confirm(`Excluir “${p.name}” de vez? O estoque, as fotos e os vídeos dela somem e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
     try{await api('/api/admin/products',{method:'DELETE',body:{id:p.id}});toast(`${p.name} excluída`);load()}
     catch(err){if(err.status===401)showLogin(true);toast(err.message)}
   }

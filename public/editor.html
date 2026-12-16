@@ -12,7 +12,7 @@
 <body>
 <header>
   <a class="logo" href="/painel#produtos">PAINEL</a>
-  <a class="btn ghost" href="/painel#produtos" id="backTop" style="color:inherit;border-color:currentColor">Voltar</a>
+  <a class="btn ghost" href="/painel#produtos" style="color:inherit;border-color:currentColor">Voltar</a>
 </header>
 
 <main class="band"><div class="wrap ed">
@@ -21,13 +21,15 @@
 
   <form id="f" hidden novalidate>
     <section>
-      <h2>Fotos</h2>
-      <p class="note">A primeira foto é a capa, que aparece na vitrine. Use as setas para mudar a ordem. Até 8 fotos em JPG, PNG ou WebP; elas são reduzidas automaticamente antes do envio.</p>
-      <div class="imgs" id="imgs"></div>
+      <h2>Fotos e vídeos</h2>
+      <p class="note"><b>Arraste</b> para mudar a ordem. A primeira foto é a capa da vitrine. Até 8 fotos (JPG, PNG ou WebP, reduzidas antes do envio) e 2 vídeos (MP4, MOV ou WebM, até 60 MB cada).</p>
+      <div class="imgs" id="imgs" aria-live="polite"></div>
       <div class="drop" id="drop">
-        <label class="btn ghost" for="file">Adicionar fotos</label>
-        <input id="file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
-        <span class="small">ou arraste as fotos para cá</span>
+        <label class="btn ghost" for="filePh" id="lblPh">Adicionar fotos</label>
+        <input id="filePh" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <label class="btn ghost" for="fileVid" id="lblVid">Adicionar vídeo</label>
+        <input id="fileVid" type="file" accept="video/mp4,video/quicktime,video/webm" hidden>
+        <span class="small">ou arraste os arquivos para cá</span>
       </div>
     </section>
 
@@ -36,18 +38,25 @@
       <div class="cfg">
         <label>Nome da bolsa *<input id="name" required maxlength="80" placeholder="Ex.: Bolsa Tote Couro"></label>
         <label>Modelo<select id="type"></select></label>
-        <label>Preço (R$) *<input id="price" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00"></label>
-        <label>Material<input id="material" maxlength="120" placeholder="Ex.: Couro legítimo"></label>
-        <label>Dimensões<input id="dimensions" maxlength="120" placeholder="Ex.: 30 x 38 x 12 cm (A x L x P)"></label>
         <label>Cor do desenho (quando não há foto)<input id="color" type="color" value="#888888"></label>
       </div>
-      <label style="margin-top:14px">Descrição<textarea id="description" rows="6" maxlength="4000" placeholder="Conte os detalhes: bolsos, fecho, alça, o que cabe dentro, cuidados…"></textarea></label>
+      <label style="margin-top:14px">Descrição<textarea id="description" rows="6" maxlength="4000" placeholder="Conte os detalhes: material, medidas, bolsos, fecho, alça, o que cabe dentro, cuidados…"></textarea></label>
       <div class="small" id="descCount" style="text-align:right"></div>
     </section>
 
     <section>
+      <h2>Preço</h2>
+      <div class="cfg">
+        <label>Preço de venda (R$) *<input id="price" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00"></label>
+        <label>Preço de custo (R$)<input id="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00"></label>
+      </div>
+      <div class="profit" id="profit"></div>
+      <p class="note">O preço de custo só aparece aqui no painel. O cliente nunca vê.</p>
+    </section>
+
+    <section>
       <h2>Variações e estoque</h2>
-      <p class="note">Cada variação tem seu estoque, por exemplo uma por cor. Se a bolsa só tem um modelo, deixe uma variação chamada “Único”: a loja não mostra a escolha nesse caso.</p>
+      <p class="note">Cada variação tem seu estoque, por exemplo uma por cor. Marque “Ilimitado” para vender sem limite (sob encomenda, por exemplo). Se a bolsa só tem um modelo, deixe uma variação chamada “Único”: a loja não mostra a escolha nesse caso.</p>
       <div id="vars"></div>
       <button type="button" class="ghost" id="addVar">Adicionar variação</button>
     </section>
@@ -70,9 +79,12 @@
 <script src="/common.js"></script>
 <script>
 {
+const MAX_PH=8,MAX_VID=2,VID_MB=60;
 const id=+new URLSearchParams(location.search).get('id')||0;
-let P={id:0,name:'',type:'tote',color:'#888888',price_cents:0,description:'',material:'',dimensions:'',images:[],active:true,stock:[{size:'Único',qty:0}]};
-let uploading=0,dirty=false,saving=false;
+let P={id:0,name:'',type:'tote',color:'#888888',price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:false}]};
+let ups=[],dirty=false,saving=false; // ups: envios em andamento {kind,pct}
+const nPh=()=>P.images.filter(safeImg).length, nVid=()=>P.images.filter(safeVid).length;
+const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
 
 async function load(){
   try{
@@ -81,35 +93,80 @@ async function load(){
     if(id){const p=d.products.find(x=>x.id===id);if(!p){$('loading').textContent='Produto não encontrado. Ele pode ter sido excluído.';return}
       P=JSON.parse(JSON.stringify(p));if(!d.types.includes(P.type))P.type='tote'}
     $('title').textContent=id?'Editar produto':'Novo produto';document.title=(id?P.name:'Novo produto')+' · Painel';
-    fill();$('loading').hidden=true;$('f').hidden=false;$('name').focus();
+    fill();$('loading').hidden=true;$('f').hidden=false;if(!id)$('name').focus();
   }catch(e){if(e.status===401)location.href='/painel';else $('loading').textContent='Não foi possível carregar: '+e.message}
 }
 function fill(){
-  $('name').value=P.name;$('type').value=P.type;$('price').value=P.price_cents?(P.price_cents/100).toFixed(2):'';
-  $('material').value=P.material;$('dimensions').value=P.dimensions;$('color').value=P.color;$('description').value=P.description;$('active').checked=P.active;
-  renderImgs();renderVars();countDesc();
+  $('name').value=P.name;$('type').value=P.type;$('color').value=P.color;$('description').value=P.description;$('active').checked=P.active;
+  $('price').value=P.price_cents?(P.price_cents/100).toFixed(2):'';$('cost').value=P.cost_cents?(P.cost_cents/100).toFixed(2):'';
+  renderMedia();renderVars();countDesc();renderProfit();
 }
 function countDesc(){$('descCount').textContent=`${$('description').value.length} / 4000`}
-
-function renderImgs(){
-  const n=P.images.length;
-  $('imgs').innerHTML=P.images.map((u,i)=>`<figure class="tile">${safeImg(u)?`<img src="${safeImg(u)}" alt="Foto ${i+1}">`:''}${i===0?'<span class="tag">Capa</span>':''}
-    <figcaption><button type="button" class="mini" data-mv="${i}" data-d="-1" ${i?'':'disabled'} aria-label="Mover para a esquerda">‹</button>
-    <button type="button" class="mini" data-mv="${i}" data-d="1" ${i<n-1?'':'disabled'} aria-label="Mover para a direita">›</button>
-    <button type="button" class="mini danger" data-rm="${i}" aria-label="Remover foto">Remover</button></figcaption></figure>`).join('')
-    +(uploading?Array.from({length:uploading},()=>'<figure class="tile up"><span class="small">Enviando…</span></figure>').join(''):'')
-    +(!n&&!uploading?`<figure class="tile empty">${art($('type').value||P.type,$('color').value||P.color)}<span class="small">Sem fotos: a loja mostra este desenho</span></figure>`:'');
-  $('drop').hidden=n+uploading>=8;
-}
-function renderVars(){
-  $('vars').innerHTML=P.stock.map((s,i)=>`<div class="vrow">
-    <label>Variação<input data-vs="${i}" value="${esc(s.size)}" maxlength="40" placeholder="Ex.: Preto"></label>
-    <label>Estoque<input data-vq="${i}" type="number" min="0" inputmode="numeric" value="${s.qty}"></label>
-    ${s.sold?`<span class="small">${s.sold} vendidas</span>`:''}
-    <button type="button" class="ghost danger" data-vr="${i}" ${P.stock.length>1?'':'disabled'}>Remover</button></div>`).join('');
+function renderProfit(){
+  const pr=cents($('price').value),co=cents($('cost').value),el=$('profit');
+  if(!pr||!co){el.textContent=co?'Informe o preço de venda para ver o lucro.':'Informe o preço de custo para ver o lucro por unidade.';el.className='profit';return}
+  const lu=pr-co,m=Math.round(lu/pr*100);
+  el.innerHTML=`Lucro por unidade: <b>${brl(lu)}</b> · margem de <b>${m}%</b>`;el.className='profit'+(lu<0?' neg':'');
 }
 
-// Reduz a foto para no máximo 1600 px e envia ao servidor.
+/* ---- fotos e vídeos ---- */
+function tileHtml(u,i){
+  const v=safeVid(u);
+  const first=P.images.findIndex(x=>safeImg(x));
+  return `<figure class="tile" data-i="${i}" tabindex="0" aria-label="${v?'Vídeo':'Foto'} ${i+1} de ${P.images.length}. Use as setas do teclado para mover.">
+    ${v?`<video src="${v}#t=0.5" muted playsinline preload="metadata"></video><span class="tag vt">Vídeo</span>`:`<img src="${safeImg(u)}" alt="" draggable="false">`}
+    ${i===first?'<span class="tag">Capa</span>':''}
+    <figcaption><span class="grip small">Arraste</span><button type="button" class="mini danger" data-rm="${i}">Remover</button></figcaption></figure>`;
+}
+function renderMedia(){
+  $('imgs').innerHTML=P.images.map(tileHtml).join('')
+    +ups.map(u=>`<figure class="tile up"><span class="small">Enviando ${u.kind}… ${u.pct}%</span><div class="meter" style="width:80%"><i style="width:${u.pct}%"></i></div></figure>`).join('')
+    +(!P.images.length&&!ups.length?`<figure class="tile empty">${art($('type').value||P.type,$('color').value||P.color)}<span class="small">Sem fotos: a loja mostra este desenho</span></figure>`:'');
+  const upPh=ups.filter(u=>u.kind==='foto').length,upV=ups.filter(u=>u.kind==='vídeo').length;
+  $('lblPh').hidden=nPh()+upPh>=MAX_PH;$('lblVid').hidden=nVid()+upV>=MAX_VID;
+}
+
+// Arrastar para reordenar (mouse e dedo).
+{
+  const box=$('imgs');let drag=null;
+  box.addEventListener('pointerdown',e=>{
+    const t=e.target.closest('.tile[data-i]');if(!t||e.target.closest('button')||e.button>0)return;
+    drag={el:t,from:+t.dataset.i,x:e.clientX,y:e.clientY,on:false,id:e.pointerId};
+  });
+  window.addEventListener('pointermove',e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    if(!drag.on){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.on=true;drag.el.classList.add('dragging');box.classList.add('sorting')}
+    e.preventDefault();
+    drag.el.style.translate=`${e.clientX-drag.x}px ${e.clientY-drag.y}px`;
+    drag.el.style.pointerEvents='none';
+    const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('.tile[data-i]');
+    if(over&&over!==drag.el){
+      const r0=drag.el.getBoundingClientRect();
+      const tiles=[...box.querySelectorAll('.tile[data-i]')];
+      const a=tiles.indexOf(drag.el),b=tiles.indexOf(over);
+      box.insertBefore(drag.el,a<b?over.nextSibling:over);
+      const r1=drag.el.getBoundingClientRect();
+      drag.x+=r1.left-r0.left;drag.y+=r1.top-r0.top;
+      drag.el.style.translate=`${e.clientX-drag.x}px ${e.clientY-drag.y}px`;
+    }
+  },{passive:false});
+  const end=e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const was=drag.on;drag.el.classList.remove('dragging');box.classList.remove('sorting');drag.el.style.translate='';drag.el.style.pointerEvents='';
+    if(was){const order=[...box.querySelectorAll('.tile[data-i]')].map(t=>P.images[+t.dataset.i]);if(order.join()!==P.images.join()){P.images=order;dirty=true}renderMedia()}
+    drag=null;
+  };
+  window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);
+  // Teclado: setas movem a foto selecionada.
+  box.addEventListener('keydown',e=>{
+    const t=e.target.closest('.tile[data-i]');if(!t)return;
+    const d={ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1}[e.key];if(!d)return;
+    e.preventDefault();const i=+t.dataset.i,j=i+d;if(j<0||j>=P.images.length)return;
+    [P.images[i],P.images[j]]=[P.images[j],P.images[i]];dirty=true;renderMedia();box.querySelector(`.tile[data-i="${j}"]`).focus();
+  });
+}
+
+// Reduz a foto para no máximo 1600 px.
 async function shrink(file){
   const bmp=await createImageBitmap(file);
   const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
@@ -119,34 +176,57 @@ async function shrink(file){
   if(!b||b.type!=='image/webp')b=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
   return b;
 }
+function send(blob,u){
+  return new Promise((ok,fail)=>{
+    const x=new XMLHttpRequest();x.open('POST','/api/admin/upload');x.setRequestHeader('Content-Type',blob.type);
+    x.upload.onprogress=e=>{if(e.lengthComputable){u.pct=Math.round(e.loaded/e.total*100);renderMedia()}};
+    x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch{}
+      if(x.status===401){location.href='/painel';return}
+      x.status<300&&d.url?ok(d.url):fail(new Error(d.error||'Falha no envio'))};
+    x.onerror=()=>fail(new Error('Falha de conexão no envio'));
+    x.send(blob);
+  });
+}
 async function addFiles(files){
-  const list=[...files].filter(f=>/^image\//.test(f.type)).slice(0,8-P.images.length-uploading);
-  if(!list.length){toast('Escolha fotos em JPG, PNG ou WebP');return}
-  uploading+=list.length;renderImgs();
-  for(const f of list){
+  const all=[...files];
+  const ph=all.filter(f=>/^image\//.test(f.type)).slice(0,Math.max(0,MAX_PH-nPh()-ups.filter(u=>u.kind==='foto').length));
+  const vids=all.filter(f=>/^video\//.test(f.type)).slice(0,Math.max(0,MAX_VID-nVid()-ups.filter(u=>u.kind==='vídeo').length));
+  if(!ph.length&&!vids.length){toast(all.length?'Limite atingido ou formato não aceito':'Nenhum arquivo');return}
+  const jobs=[...ph.map(f=>({f,kind:'foto'})),...vids.map(f=>({f,kind:'vídeo'}))];
+  for(const j of jobs){
+    if(j.kind==='vídeo'&&j.f.size>VID_MB*1024*1024){toast(`“${j.f.name}” passa de ${VID_MB} MB. Encurte ou comprima o vídeo.`);continue}
+    const u={kind:j.kind,pct:0};ups.push(u);renderMedia();
     try{
-      let blob;try{blob=await shrink(f)}catch{throw new Error(`Não consegui abrir “${f.name}”. Use JPG, PNG ou WebP.`)}
-      const r=await fetch('/api/admin/upload',{method:'POST',headers:{'Content-Type':blob.type},body:blob,credentials:'same-origin'});
-      const d=await r.json().catch(()=>({}));
-      if(r.status===401){location.href='/painel';return}
-      if(!r.ok)throw new Error(d.error||'Falha no envio');
-      P.images.push(d.url);dirty=true;
+      let blob=j.f;
+      if(j.kind==='foto'){try{blob=await shrink(j.f)}catch{throw new Error(`Não consegui abrir “${j.f.name}”. Use JPG, PNG ou WebP.`)}}
+      else if(!['video/mp4','video/quicktime','video/webm'].includes(blob.type)){throw new Error(`“${j.f.name}”: use vídeo MP4, MOV ou WebM.`)}
+      P.images.push(await send(blob,u));dirty=true;
     }catch(e){toast(e.message)}
-    finally{uploading--;renderImgs()}
+    finally{ups.splice(ups.indexOf(u),1);renderMedia()}
   }
+}
+
+/* ---- variações ---- */
+function renderVars(){
+  $('vars').innerHTML=P.stock.map((s,i)=>`<div class="vrow">
+    <label>Variação<input data-vs="${i}" value="${esc(s.size)}" maxlength="40" placeholder="Ex.: Preto"></label>
+    <label>Estoque<input data-vq="${i}" type="number" min="0" inputmode="numeric" value="${s.unlimited?'':s.qty}" ${s.unlimited?'disabled placeholder="Ilimitado"':''}></label>
+    <label class="check"><input type="checkbox" data-vu="${i}" ${s.unlimited?'checked':''}> Ilimitado</label>
+    <button type="button" class="ghost danger" data-vr="${i}" ${P.stock.length>1?'':'disabled'}>Remover</button>
+    ${s.sold?`<span class="small sold">${s.sold} vendidas</span>`:''}</div>`).join('');
 }
 
 function collect(){
   P.name=$('name').value.trim();P.type=$('type').value;P.color=$('color').value;
-  P.price_cents=Math.round(parseFloat(String($('price').value).replace(',','.'))*100);
-  P.material=$('material').value.trim();P.dimensions=$('dimensions').value.trim();P.description=$('description').value.trim();P.active=$('active').checked;
+  P.price_cents=cents($('price').value);P.cost_cents=cents($('cost').value);
+  P.description=$('description').value.trim();P.active=$('active').checked;
 }
 function check(){
   if(!P.name)return['name','Dê um nome à bolsa.'];
-  if(!(P.price_cents>0))return['price','Informe o preço.'];
+  if(!(P.price_cents>0))return['price','Informe o preço de venda.'];
   if(P.stock.some(s=>!s.size.trim()))return[null,'Dê um nome a cada variação.'];
   const names=P.stock.map(s=>s.size.trim().toLowerCase());if(new Set(names).size!==names.length)return[null,'Há variações com o mesmo nome.'];
-  if(uploading)return[null,'Espere as fotos terminarem de enviar.'];
+  if(ups.length)return[null,'Espere os envios terminarem.'];
   return null;
 }
 
@@ -156,31 +236,36 @@ $('f').addEventListener('submit',async e=>{
   if(problem){if(problem[0])$(problem[0]).focus();return}
   saving=true;$('save').disabled=true;$('save').textContent='Salvando…';
   try{
-    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0))}))}});
+    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited}))}});
     dirty=false;location.href='/painel#produtos';
   }catch(err){if(err.status===401){location.href='/painel';return}$('err').textContent=err.message;$('save').disabled=false;$('save').textContent='Salvar produto';saving=false}
 });
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.mv!==undefined){const i=+t.dataset.mv,j=i+ +t.dataset.d;[P.images[i],P.images[j]]=[P.images[j],P.images[i]];dirty=true;renderImgs();return}
-  if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderImgs();return}
+  if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderMedia();return}
   if(t.dataset.vr!==undefined){P.stock.splice(+t.dataset.vr,1);dirty=true;renderVars();return}
-  if(t.id==='addVar'){P.stock.push({size:'',qty:0});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
+  if(t.id==='addVar'){P.stock.push({size:'',qty:0,unlimited:false});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
 });
 document.addEventListener('input',e=>{
   const t=e.target;dirty=true;
   if(t.dataset.vs!==undefined)P.stock[+t.dataset.vs].size=t.value;
   if(t.dataset.vq!==undefined)P.stock[+t.dataset.vq].qty=+t.value||0;
   if(t.id==='description')countDesc();
-  if((t.id==='color'||t.id==='type')&&!P.images.length)renderImgs();
+  if(t.id==='price'||t.id==='cost')renderProfit();
+  if(t.id==='color'&&!P.images.length)renderMedia();
 });
-$('type').addEventListener('change',()=>{if(!P.images.length)renderImgs()});
-$('file').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.vu!==undefined){P.stock[+t.dataset.vu].unlimited=t.checked;dirty=true;renderVars();if(!t.checked)$('vars').querySelector(`[data-vq="${t.dataset.vu}"]`).focus()}
+  if(t.id==='type'&&!P.images.length)renderMedia();
+});
+$('filePh').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
+$('fileVid').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
 const dz=$('drop');
 ['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('over')}));
 dz.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
-window.addEventListener('beforeunload',e=>{if(dirty&&!saving){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if((dirty||ups.length)&&!saving){e.preventDefault();e.returnValue=''}});
 load();
 }
 </script>

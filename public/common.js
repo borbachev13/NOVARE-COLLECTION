@@ -5,6 +5,11 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const sizeName=s=>s==='U'?'Único':s;
 const TYPE_NAMES={tote:'Tote',ombro:'Bolsa de ombro',transversal:'Transversal',mochila:'Mochila',clutch:'Clutch',pochete:'Pochete'};
 const safeImg=u=>/^\/img\/[a-f0-9]{32}\.(jpg|png|webp)$/.test(u)?u:'';
+const safeVid=u=>/^\/vid\/[a-f0-9]{32}\.(mp4|webm|mov)$/.test(u)?u:'';
+// Estoque: variações ilimitadas contam como infinito.
+const unlimited=p=>p.stock.some(s=>s.unlimited);
+const left=p=>unlimited(p)?Infinity:p.stock.reduce((a,s)=>a+s.qty,0);
+const varLeft=(p,size)=>{const s=p?.stock.find(x=>x.size===size);return !s?0:s.unlimited?Infinity:s.qty};
 function toast(t){const el=$('toast');el.textContent=t;el.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>el.style.display='none',2600)}
 async function api(path,opt={}){
   const r=await fetch(path,{...opt,headers:opt.body?{'Content-Type':'application/json'}:{},body:opt.body?JSON.stringify(opt.body):undefined,credentials:'same-origin'});
@@ -27,6 +32,6 @@ function art(type,color){
     default:return svg(`<path d="M68 76 Q68 26 100 26 Q132 26 132 76" fill="none" stroke="${c}" stroke-width="8" stroke-linecap="round"/><path d="M68 76 Q68 26 100 26 Q132 26 132 76" fill="none" stroke="#000" stroke-width="8" opacity=".2"/><path d="M40 72 L160 72 L148 178 L52 178Z" fill="${c}"/><path d="M118 72 L160 72 L148 178 L120 178 Q134 120 118 72Z" ${dark}/><path d="M40 72 L160 72 L159 82 L41 82Z" fill="#000" opacity=".18"/><text x="100" y="134" text-anchor="middle" font-family="Anton,Impact,sans-serif" font-size="19" fill="#fff" opacity=".85">NOVARE</text>`);
   }
 }
-// Foto do produto (a primeira) ou o desenho, se não houver foto.
-function cover(p,cls=''){const u=safeImg(p.images?.[0]);return u?`<img class="${cls}" src="${u}" alt="${esc(p.name)}" loading="lazy">`:art(p.type,p.color)}
+// Primeira foto do produto (vídeos não viram capa) ou o desenho, se não houver foto.
+function cover(p,cls=''){const u=(p.images||[]).map(safeImg).find(Boolean);return u?`<img class="${cls}" src="${u}" alt="${esc(p.name)}" loading="lazy">`:art(p.type,p.color)}
 new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});

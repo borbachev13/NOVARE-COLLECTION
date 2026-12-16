@@ -70,19 +70,18 @@
 <script src="/common.js"></script>
 <script>
 {
-let store=null,stage='cart',lastOrder=null,sending=false,curImg=0;
+let store=null,stage='cart',lastOrder=null,sending=false,curImg=0,lastJ='';
 const pick={};
 let cart=[];try{cart=JSON.parse(localStorage.getItem('cart'))||[]}catch{}
 const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
 const pad=n=>String(n).padStart(2,'0');
 const prod=id=>store?.products.find(p=>p.id===id);
-const stockOf=(p,s)=>p?.stock.find(x=>x.size===s)?.qty??0;
-const left=p=>p.stock.reduce((a,s)=>a+s.qty,0);
+const stockOf=(p,s)=>Math.min(20,varLeft(p,s)); // no máximo 20 por pedido
 const isOpen=()=>store&&(!store.cfg.date||new Date(store.cfg.date)<=new Date());
 const routeId=()=>{const m=/^#produto-(\d+)$/.exec(location.hash);return m?+m[1]:0};
 
 async function load(){
-  try{store=await api('/api/store');renderBrand();renderShop();renderCart();tick();if(routeId())renderProduct(false)}
+  try{store=await api('/api/store');renderBrand();renderShop();renderCart();tick();if(routeId()&&JSON.stringify(prod(routeId()))!==lastJ)renderProduct(false)}
   catch(e){if(!store)$('shopNote').textContent='Não foi possível carregar a loja. Tente recarregar a página.'}
 }
 
@@ -93,7 +92,7 @@ function renderBrand(){
   $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Envio para todo o Brasil';
 }
 
-function meter(p){const l=left(p),tot=l+p.stock.reduce((a,s)=>a+s.sold,0),pct=tot?Math.round(l/tot*100):0;
+function meter(p){if(unlimited(p))return '';const l=left(p),tot=l+p.stock.reduce((a,s)=>a+s.sold,0),pct=tot?Math.round(l/tot*100):0;
   return `<div><div class="meter"><i style="width:${pct}%"></i></div><div class="small">${l} de ${tot} restantes</div></div>`}
 
 function renderShop(){
@@ -107,29 +106,28 @@ function renderShop(){
 }
 
 function renderProduct(resetImg=true){
-  const p=prod(routeId());
+  const p=prod(routeId());lastJ=JSON.stringify(p);
   if(!p){$('pd').innerHTML='<p>Essa bolsa não está mais disponível.</p><a class="btn" href="#">Ver todas as bolsas</a>';return}
   document.title=`${p.name} · ${store.cfg.name}`;
   if(resetImg)curImg=0;
-  const imgs=p.images.map(safeImg).filter(Boolean);
+  const media=p.images.filter(u=>safeImg(u)||safeVid(u));
   const l=left(p),open=isOpen();
   const single=p.stock.length===1;
   if(single)pick[p.id]=p.stock[0].size;
   const sel=pick[p.id];
-  const gallery=imgs.length?`<div class="gal" id="gal">${imgs.map((u,i)=>`<img src="${u}" alt="${esc(p.name)}, foto ${i+1}" ${i?'loading="lazy"':''}>`).join('')}</div>
-    ${imgs.length>1?`<div class="thumbs">${imgs.map((u,i)=>`<button data-img="${i}" class="${i===curImg?'on':''}" aria-label="Foto ${i+1}"><img src="${u}" alt=""></button>`).join('')}</div>`:''}`
+  const slide=(u,i)=>safeVid(u)?`<video src="${u}" controls playsinline preload="metadata" aria-label="${esc(p.name)}, vídeo"></video>`:`<img src="${u}" alt="${esc(p.name)}, foto ${i+1}" ${i?'loading="lazy"':''}>`;
+  const thumb=(u,i)=>`<button data-img="${i}" class="${i===curImg?'on':''}" aria-label="${safeVid(u)?'Vídeo':'Foto '+(i+1)}">${safeVid(u)?`<video src="${u}#t=0.5" muted playsinline preload="metadata"></video><span class="vtag">Vídeo</span>`:`<img src="${u}" alt="">`}</button>`;
+  const gallery=media.length?`<div class="gal" id="gal">${media.map(slide).join('')}</div>${media.length>1?`<div class="thumbs">${media.map(thumb).join('')}</div>`:''}`
     :`<div class="gal noimg">${art(p.type,p.color)}</div>`;
-  const facts=[['Modelo',TYPE_NAMES[p.type]||'Bolsa'],['Material',p.material],['Dimensões',p.dimensions]].filter(f=>f[1]);
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
-   <div class="pd-info"><h1>${esc(p.name)}</h1><div class="price" style="font-size:26px">${brl(p.price_cents)}</div>
-   ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
+   <div class="pd-info"><div><h1>${esc(p.name)}</h1><div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')}</div></div><div class="price" style="font-size:26px">${brl(p.price_cents)}</div>
+   ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.unlimited||s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${!s.unlimited&&s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
    ${meter(p)}
    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?'Adicionar ao carrinho':'Abre no drop'}</button>
    ${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}
    ${p.description?`<div class="desc">${esc(p.description)}</div>`:''}
-   ${facts.length?`<dl class="facts">${facts.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`:''}
    </div>`;
-  if(imgs.length>1&&curImg){$('gal').scrollLeft=$('gal').clientWidth*curImg}
+  if(media.length>1&&curImg){$('gal').scrollLeft=$('gal').clientWidth*curImg}
 }
 
 function route(){
@@ -222,7 +220,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('scroll',e=>{
   if(e.target.id!=='gal')return;const g=e.target;const i=Math.round(g.scrollLeft/g.clientWidth);
-  if(i!==curImg){curImg=i;document.querySelectorAll('.thumbs button').forEach((b,k)=>b.classList.toggle('on',k===i))}
+  if(i!==curImg){curImg=i;document.querySelectorAll('.thumbs button').forEach((b,k)=>b.classList.toggle('on',k===i));[...g.children].forEach((el,k)=>{if(k!==i&&el.tagName==='VIDEO')el.pause()})}
 },true);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape')openCart(false);
