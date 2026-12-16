@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('products', 'category_id', 'INTEGER');
   add('stock', 'unlimited', 'INTEGER NOT NULL DEFAULT 0');   // estoque ilimitado por variação
   add('stock', 'image', "TEXT NOT NULL DEFAULT ''");          // foto da variação
+  add('stock', 'sku', "TEXT NOT NULL DEFAULT ''");            // SKU da variação (só no painel)
+  add('order_items', 'sku', "TEXT NOT NULL DEFAULT ''");      // SKU no momento da venda
   add('order_items', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0'); // custo no momento da venda
   add('orders', 'customer_id', 'INTEGER');
   add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio (pedidos antigos)
@@ -132,11 +134,11 @@ function getProducts({ all = false, withPrice = false, withCost = false } = {}) 
       id: p.id, name: p.name, category_id: p.category_id ?? null, active: !!p.active, description: p.description, images,
       price_cents: withPrice ? p.price_cents : null,
       ...(withCost ? { cost_cents: p.cost_cents } : {}),
-      stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '' })),
+      stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '', ...(withCost ? { sku: s.sku } : {}) })),
     };
   });
 }
-const itemsOf = db.prepare('SELECT product_id,name,size,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
+const itemsOf = db.prepare('SELECT product_id,name,size,sku,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
 function getOrders(where = '', ...args) {
   return db.prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC`).all(...args).map(o => ({ ...o, items: itemsOf.all(o.code) }));
 }
@@ -269,13 +271,13 @@ const routes = {
         if (!p || !s) bad('Produto indisponível. Recarregue a página.');
         if (!s.unlimited && s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
         db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE qty-? END, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
-        lines.push({ product_id: p.id, name: p.name, size: s.size, qty, price_cents: p.price_cents, cost_cents: p.cost_cents });
+        lines.push({ product_id: p.id, name: p.name, size: s.size, sku: s.sku, qty, price_cents: p.price_cents, cost_cents: p.cost_cents });
       }
       const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
       const code = newCode();
       db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(code, Date.now(), me.name, me.whatsapp, me.email, '', PICKUP, pay, 0, total, STATUS[0], me.id);
-      for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents, l.cost_cents);
+      for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
       return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
     });
   },
@@ -305,7 +307,7 @@ const routes = {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
     const cfg = getCfg();
-    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, ...i }) => i) })), pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
+    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, sku, ...i }) => i) })), pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
   },
   'PUT /api/conta': async (req, res) => {
     const me = getCustomer(req);
@@ -439,9 +441,12 @@ const routes = {
     const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({
       size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)), unlimited: s.unlimited ? 1 : 0,
       image: media.includes(s.image) && String(s.image).startsWith('/img/') ? s.image : '',
+      sku: str(s.sku, 40, false).toUpperCase().replace(/\s+/g, '-'),
     }));
     if (!variants.length) bad('Cadastre pelo menos uma variação');
     if (new Set(variants.map(v => v.size.toLowerCase())).size !== variants.length) bad('Há variações com o mesmo nome');
+    const skus = variants.map(v => v.sku).filter(Boolean);
+    if (new Set(skus).size !== skus.length) bad('Há variações com o mesmo SKU');
     const out = tx(() => {
       let id = +b.id;
       if (id) {
@@ -454,12 +459,17 @@ const routes = {
         id = Number(db.prepare("INSERT INTO products(name,type,color,category_id,price_cents,cost_cents,position,active,description,images) VALUES(?,'tote','#888888',?,?,?,?,?,?,?)")
           .run(name, category, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
       }
+      // O SKU não pode se repetir em outra bolsa.
+      for (const v of variants) if (v.sku) {
+        const dup = db.prepare('SELECT p.name, s.size FROM stock s JOIN products p ON p.id=s.product_id WHERE s.sku=? AND s.product_id<>?').get(v.sku, id);
+        if (dup) bad(`O SKU ${v.sku} já está em ${dup.name}${['U', 'Único'].includes(dup.size) ? '' : ' (' + dup.size + ')'}`);
+      }
       const keep = variants.map(v => v.size);
       for (const s of db.prepare('SELECT size FROM stock WHERE product_id=?').all(id))
         if (!keep.includes(s.size)) db.prepare('DELETE FROM stock WHERE product_id=? AND size=?').run(id, s.size);
       for (const v of variants)
-        db.prepare('INSERT INTO stock(product_id,size,qty,unlimited,image) VALUES(?,?,?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty, unlimited=excluded.unlimited, image=excluded.image')
-          .run(id, v.size, v.qty, v.unlimited, v.image);
+        db.prepare('INSERT INTO stock(product_id,size,qty,unlimited,image,sku) VALUES(?,?,?,?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty, unlimited=excluded.unlimited, image=excluded.image, sku=excluded.sku')
+          .run(id, v.size, v.qty, v.unlimited, v.image, v.sku);
       return { id };
     });
     cleanUploads();
@@ -527,7 +537,7 @@ const routes = {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
     const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'pago', 'status']]
       .concat(getOrders().map(o => [o.code, new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), o.name, o.whatsapp, o.email, o.cep, o.address,
-        o.items.map(i => `${i.qty}x ${i.name} ${i.size}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.paid ? 'sim' : 'não', o.status]));
+        o.items.map(i => `${i.qty}x ${i.name} ${i.size}${i.sku ? ' [' + i.sku + ']' : ''}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.paid ? 'sim' : 'não', o.status]));
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="pedidos.csv"', 'Cache-Control': 'no-store' });
     res.end('\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
   },

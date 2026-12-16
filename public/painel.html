@@ -136,7 +136,7 @@ function renderProds(){
    return `<div class="prow" data-id="${p.id}" tabindex="0" aria-label="${esc(p.name)}. Arraste ou use as setas para mudar a posição.">
    <div class="th">${cover(p,'ph')}</div>
    <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(S.categories.find(c=>c.id===p.category_id)?.name||'Sem categoria')} · ${brl(p.price_cents)}${margin}</div>
-   <div class="small">${st} · ${media} · ${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.unlimited?'ilimitado':s.qty}`).join(' · ')}</div></div>
+   <div class="small">${st} · ${media} · ${p.stock.map(s=>`${esc(sizeName(s.size))}${s.sku?` [${esc(s.sku)}]`:''}: ${s.unlimited?'ilimitado':s.qty}`).join(' · ')}</div></div>
    <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${p.id}">Excluir</button></div></div>`}).join('')
    :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
 }

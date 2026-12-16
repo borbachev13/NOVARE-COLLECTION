@@ -63,7 +63,7 @@
 
     <section>
       <h2>Variações e estoque</h2>
-      <p class="note">Cada variação tem seu estoque, por exemplo uma por cor. Marque “Ilimitado” para vender sem limite (sob encomenda, por exemplo). Se a bolsa só tem um modelo, deixe uma variação chamada “Único”: a loja não mostra a escolha nesse caso.</p>
+      <p class="note">Cada variação tem seu estoque, por exemplo uma por cor. Marque “Ilimitado” para vender sem limite (sob encomenda, por exemplo). Se a bolsa só tem um modelo, deixe uma variação chamada “Único”: a loja não mostra a escolha nesse caso. O SKU é o seu código interno de cada variação: é opcional, não se repete e o cliente não vê.</p>
       <div id="vars"></div>
       <button type="button" class="ghost" id="addVar">Adicionar variação</button>
     </section>
@@ -92,6 +92,8 @@ let cats=[];
 let P={id:0,name:'',category_id:null,price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:false}]};
 let ups=[],dirty=false,saving=false; // ups: envios em andamento {kind,pct}
 const nPh=()=>P.images.filter(safeImg).length, nVid=()=>P.images.filter(safeVid).length;
+// Mesmo formato que o servidor grava: maiúsculas e espaços viram hífen.
+const normSku=v=>String(v||'').trim().toUpperCase().replace(/\s+/g,'-');
 const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
 
 async function load(){
@@ -216,6 +218,7 @@ function renderVars(){
   for(const s of P.stock)if(s.image&&!photos.includes(s.image))s.image='';
   $('vars').innerHTML=P.stock.map((s,i)=>`<div class="vrow">
     <label>Variação<input data-vs="${i}" value="${esc(s.size)}" maxlength="40" placeholder="Ex.: Preto"></label>
+    <label>SKU<input data-vk="${i}" value="${esc(s.sku||'')}" maxlength="40" placeholder="Ex.: TOTE-PRETO" autocapitalize="characters" spellcheck="false"></label>
     <label>Estoque<input data-vq="${i}" type="number" min="0" inputmode="numeric" value="${s.unlimited?'':s.qty}" ${s.unlimited?'disabled placeholder="Ilimitado"':''}></label>
     <label class="check"><input type="checkbox" data-vu="${i}" ${s.unlimited?'checked':''}> Ilimitado</label>
     <button type="button" class="ghost danger" data-vr="${i}" ${P.stock.length>1?'':'disabled'}>Remover</button>
@@ -233,6 +236,7 @@ function check(){
   if(!(P.price_cents>0))return['price','Informe o preço de venda.'];
   if(P.stock.some(s=>!s.size.trim()))return[null,'Dê um nome a cada variação.'];
   const names=P.stock.map(s=>s.size.trim().toLowerCase());if(new Set(names).size!==names.length)return[null,'Há variações com o mesmo nome.'];
+  const skus=P.stock.map(s=>normSku(s.sku)).filter(Boolean);if(new Set(skus).size!==skus.length)return[null,'Há variações com o mesmo SKU.'];
   if(ups.length)return[null,'Espere os envios terminarem.'];
   return null;
 }
@@ -243,7 +247,7 @@ $('f').addEventListener('submit',async e=>{
   if(problem){if(problem[0])$(problem[0]).focus();return}
   saving=true;$('save').disabled=true;$('save').textContent='Salvando…';
   try{
-    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited,image:s.image||''}))}});
+    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited,image:s.image||'',sku:normSku(s.sku)}))}});
     dirty=false;location.href='/painel#produtos';
   }catch(err){if(err.status===401){location.href='/painel';return}$('err').textContent=err.message;$('save').disabled=false;$('save').textContent='Salvar produto';saving=false}
 });
@@ -261,6 +265,7 @@ document.addEventListener('input',e=>{
   const t=e.target;dirty=true;
   if(t.dataset.vs!==undefined)P.stock[+t.dataset.vs].size=t.value;
   if(t.dataset.vq!==undefined)P.stock[+t.dataset.vq].qty=+t.value||0;
+  if(t.dataset.vk!==undefined)P.stock[+t.dataset.vk].sku=t.value;
   if(t.id==='description')countDesc();
   if(t.id==='price'||t.id==='cost')renderProfit();
 });
