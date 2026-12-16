@@ -232,3 +232,4 @@ header .btn.ghost.hbtn{color:var(--bg);border-color:var(--bg)}
 .pickup{background:var(--soft);border-radius:12px;padding:12px 14px;display:grid;gap:4px;white-space:pre-line}
 .qty.big button{min-width:48px;min-height:48px;font-size:20px}
 .qty.big span{min-width:40px;text-align:center;font-weight:700;font-size:20px}
+.owe{color:var(--red2);font-weight:700}

@@ -8,6 +8,9 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   vídeos, variações (cada uma pode ter a própria foto), escolha de quantidade e carrinho.
   **Somente retirada**: o checkout mostra o local e o horário configurados no painel; não há
   envio nem frete.
+  **Pagamento**: PIX para todos. **Fiado** só para os clientes que você liberar na aba Clientes
+  (o servidor confere). No fiado, o pagamento é marcado à parte: o cliente pode retirar antes de
+  pagar, e o painel mostra o "Fiado a receber" e quanto cada cliente deve.
 - **Clientes** (`/cadastro`, `/entrar`, `/conta`): o preço só aparece para quem tem conta, e só
   quem tem conta compra (nome, WhatsApp, e-mail e senha; sem endereço). Em "Minha conta" o
   cliente vê os pedidos, o status (aguardando pagamento, pago, pronto para retirada, retirado),

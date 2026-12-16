@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS order_items(
 // Colunas novas: bancos criados antes delas ganham as colunas sem perder nada.
 {
   const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
-  const add = (t, col, def) => { if (!cols(t).includes(col)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`); };
+  const add = (t, col, def) => { if (cols(t).includes(col)) return false; db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`); return true; };
   add('products', 'description', "TEXT NOT NULL DEFAULT ''");
   add('products', 'images', "TEXT NOT NULL DEFAULT '[]'");
   add('products', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0');
@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('order_items', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0'); // custo no momento da venda
   add('orders', 'customer_id', 'INTEGER');
   add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio (pedidos antigos)
+  add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
+  // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
+  if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
+    db.exec("UPDATE orders SET paid=1 WHERE status IN ('Pago','Pronto para retirada','Retirado','Enviado','Entregue')");
   // Status antigos de envio viram os de retirada.
   db.exec("UPDATE orders SET status='Pronto para retirada' WHERE status='Enviado'");
   db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
@@ -227,7 +231,7 @@ const routes = {
     const c = getCfg(), me = getCustomer(req);
     return {
       cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, open: dropOpen(c) },
-      me: me ? { name: me.name } : null,
+      me: me ? { name: me.name, fiado: !!me.fiado } : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
     };
   },
@@ -238,7 +242,9 @@ const routes = {
     const b = await readJson(req);
     const cfg = getCfg();
     if (!dropOpen(cfg)) bad('O drop ainda não abriu');
-    const pay = b.pay === 'WhatsApp' ? 'WhatsApp' : 'PIX';
+    // PIX para todos; fiado só para quem você liberou na aba Clientes.
+    if (b.pay === 'Fiado' && !me.fiado) throw new HttpError(403, 'Fiado não está liberado para a sua conta');
+    const pay = b.pay === 'Fiado' ? 'Fiado' : 'PIX';
     const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
@@ -324,9 +330,10 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.created_at,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.created_at,c.fiado,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
-      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status NOT IN ('Cancelado','Aguardando pagamento')) spent
+      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.paid=1) spent,
+      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
     storage: { ok: STORAGE_OK, dir: DATA_DIR },
   }),
@@ -341,10 +348,22 @@ const routes = {
         if (b.status === 'Cancelado' && o.status !== 'Cancelado') changeStock(o.code, -1);
         if (o.status === 'Cancelado' && b.status !== 'Cancelado') changeStock(o.code, 1);
         db.prepare('UPDATE orders SET status=? WHERE code=?').run(b.status, o.code);
+        // "Pago" marca o pagamento; voltar para "Aguardando pagamento" desmarca.
+        if (b.status === 'Pago') db.prepare('UPDATE orders SET paid=1 WHERE code=?').run(o.code);
+        if (b.status === 'Aguardando pagamento') db.prepare('UPDATE orders SET paid=0 WHERE code=?').run(o.code);
       }
+      if (b.paid !== undefined) db.prepare('UPDATE orders SET paid=? WHERE code=?').run(b.paid ? 1 : 0, o.code);
       if (b.tracking !== undefined) db.prepare('UPDATE orders SET tracking=? WHERE code=?').run(str(b.tracking, 40, false).toUpperCase(), o.code);
       return { ok: true };
     });
+  },
+
+  // Libera ou bloqueia o fiado de um cliente.
+  'PATCH /api/admin/customers': async req => {
+    const b = await readJson(req), id = Math.floor(+b.id);
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+    db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
+    return { ok: true };
   },
 
   // Gera uma senha provisória para o cliente que esqueceu a dele. Você envia pelo WhatsApp.
@@ -481,9 +500,9 @@ const routes = {
 
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
-    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'status', 'rastreio']]
+    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'pago', 'status']]
       .concat(getOrders().map(o => [o.code, new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), o.name, o.whatsapp, o.email, o.cep, o.address,
-        o.items.map(i => `${i.qty}x ${i.name} ${i.size}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.status, o.tracking]));
+        o.items.map(i => `${i.qty}x ${i.name} ${i.size}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.paid ? 'sim' : 'não', o.status]));
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="pedidos.csv"', 'Cache-Control': 'no-store' });
     res.end('\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
   },

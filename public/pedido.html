@@ -29,6 +29,7 @@
           <p class="small">Quando separar o pedido, mude o status para “Pronto para retirada” e avise o cliente pelo botão do WhatsApp. Depois que ele retirar, marque “Retirado”.</p></section>
       </div>
       <div style="display:grid;gap:20px">
+        <section class="card2"><h2>Pagamento</h2><div id="payInfo"></div><button class="ghost" id="togglePaid"></button></section>
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
         <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
       </div>
@@ -50,7 +51,13 @@ async function load(){
 function render(){
   document.title=`${O.code} · Painel`;
   $('code').textContent=O.code;
-  $('when').textContent=`${new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} · pagamento: ${O.pay}`;
+  $('when').textContent=new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  const fi=O.pay==='Fiado';
+  $('payInfo').innerHTML=`<div style="font-size:20px"><b>${fi?'Fiado':O.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX'}</b></div>
+    <div class="${!O.paid&&fi?'owe':''}">${O.paid?'Pago':fi?`Em aberto: ${brl(O.total_cents)}`:'Ainda não pago'}</div>
+    ${fi?'<p class="small">No fiado, o cliente pode retirar antes de pagar. Marque como pago quando ele acertar.</p>':'<p class="small">Mudar o status para “Pago” também marca o pagamento.</p>'}`;
+  $('togglePaid').textContent=O.paid?'Desmarcar pagamento':'Marcar como pago';
+  $('togglePaid').hidden=O.status==='Cancelado';
   $('status').innerHTML=S.status.map(s=>`<option ${s===O.status?'selected':''}>${esc(s)}</option>`).join('');
   const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
@@ -62,7 +69,9 @@ function render(){
   $('cli').innerHTML=`<b>${esc(O.name)}</b><div>${esc(O.whatsapp)}</div><div class="small">${esc(O.email||'')}</div>${c?`<div class="small">${c.orders} ${c.orders===1?'pedido':'pedidos'} · já comprou ${brl(c.spent)}</div>`:''}`;
   const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');
   const msgs=[
-    ['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix&&O.pay==='PIX'?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
+    O.pay==='Fiado'
+      ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` Se quiser acertar por PIX, a chave é ${S.cfg.pix}.`:''}`]
+      :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${O.code} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
     ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${O.code} confirmado. Já estamos separando sua bolsa.`],
     ['Pronto para retirada',`Oi, ${first}! Seu pedido ${O.code} está pronto para retirada.${S.cfg.pickup?` Local e horário: ${S.cfg.pickup}`:''} É só informar o código do pedido. Valeu pela compra!`],
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${O.code}: `],
@@ -74,6 +83,7 @@ async function patch(body,msg){
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
 }
+$('togglePaid').addEventListener('click',()=>patch({paid:!O.paid},O.paid?'Pagamento desmarcado':'Marcado como pago'));
 $('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
 load();
 }
