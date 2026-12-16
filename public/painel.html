@@ -26,7 +26,7 @@
 <main id="app" hidden>
   <section class="band"><div class="wrap">
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="title">Painel da loja</h1><button class="ghost" id="reload">Atualizar</button></div>
-    <div id="storageWarn" role="alert" hidden style="background:var(--red);color:#fff;border-radius:14px;padding:14px 18px;margin-top:16px;font-weight:500"><b>Atenção: o site está sem volume no Railway.</b> Tudo o que for salvo aqui (pedidos, produtos e configurações) será apagado no próximo deploy. No Railway, clique com o botão direito no serviço, escolha “Attach Volume” e crie o volume. Este aviso some quando o volume estiver ligado.</div>
+    <div id="storageWarn" role="alert" hidden class="warn"><b>Atenção: o site está sem volume no Railway.</b> Tudo o que for salvo aqui (pedidos, produtos, fotos e configurações) será apagado no próximo deploy. No Railway, clique com o botão direito no serviço, escolha “Attach Volume” e crie o volume. Este aviso some quando o volume estiver ligado.</div>
     <div class="kpis" id="kpis"></div>
     <div class="tabs" role="tablist">
       <button id="tPed" class="on">Pedidos</button>
@@ -44,9 +44,8 @@
     </div>
 
     <div id="pProd" hidden>
-      <p class="note">Cada produto salva quando você clica em “Salvar”. Para esconder um produto por um tempo, desmarque “Na loja”. “Excluir” apaga o produto de vez; os pedidos antigos dele continuam no painel.</p>
+      <div class="bar" style="justify-content:space-between"><p class="note" style="margin:0;flex:1 1 280px">Para tirar uma bolsa da loja sem apagar, clique em “Editar” e desmarque “Mostrar na loja”. “Excluir” apaga de vez; os pedidos antigos continuam aqui.</p><a class="btn" href="/painel/produto">Adicionar produto</a></div>
       <div id="prods"></div>
-      <div class="bar" style="margin-top:16px"><button id="addProd">Adicionar produto</button></div>
     </div>
 
     <div id="pCfg" hidden>
@@ -57,7 +56,6 @@
           <label>Abertura do drop<input id="cDate" type="datetime-local"></label>
           <label>Chave PIX<input id="cPix" maxlength="120"></label>
           <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
-          <label>Frete fixo (R$)<input id="cShip" type="number" min="0" step="0.01"></label>
         </div>
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
         <div class="bar"><button type="submit">Salvar configurações</button></div>
@@ -71,10 +69,8 @@
 <script>
 {
 let S=null,tab='Ped';
-const TYPES=[['tee','Camiseta'],['hoodie','Moletom'],['cap','Boné'],['shorts','Bermuda']];
 const pad=n=>String(n).padStart(2,'0');
 const toLocalInput=iso=>{if(!iso)return'';const d=new Date(iso);return isNaN(d)?'':`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
-const toCents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
 
 function showLogin(v){$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
 async function load(){
@@ -87,7 +83,7 @@ function render(){
   const valid=S.orders.filter(o=>o.status!=='Cancelado'),waiting=valid.filter(o=>o.status==='Aguardando pagamento');
   const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
   $('kpis').innerHTML=[[brl(sum(valid)-sum(waiting)),'Faturamento confirmado'],[brl(sum(waiting)),'Aguardando pagamento'],[valid.length,'Pedidos ativos'],
-    [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Peças vendidas'],[S.products.filter(p=>p.active).reduce((a,p)=>a+p.stock.reduce((b,s)=>b+s.qty,0),0),'Peças em estoque']]
+    [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Bolsas vendidas'],[S.products.filter(p=>p.active).reduce((a,p)=>a+p.stock.reduce((b,s)=>b+s.qty,0),0),'Bolsas em estoque']]
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
@@ -100,25 +96,22 @@ function renderOrders(){
   $('orders').innerHTML=list.length?list.map(o=>`<tr><td><b>${esc(o.code)}</b></td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div><div class="small">${esc(o.address)} · CEP ${esc(o.cep)}</div></td>
-   <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)} (${esc(sizeName(i.size))})`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay)}</td>
+   <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay)}</td>
    <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(o.code)}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td></tr>`).join('')
    :`<tr><td colspan="7">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
 }
 
-function prodRow(p,ix){
-  return `<form class="prod" data-ix="${ix}">
-   <div class="th">${art(p.type,p.color)}</div>
-   <label>Nome<input name="name" value="${esc(p.name)}" required maxlength="80"></label>
-   <label>Preço (R$)<input name="price" type="number" step="0.01" min="0" value="${(p.price_cents/100).toFixed(2)}"></label>
-   <label>Tipo<select name="type">${TYPES.map(([v,l])=>`<option value="${v}" ${v===p.type?'selected':''}>${l}</option>`).join('')}</select></label>
-   <label>Cor<input name="color" type="color" value="${esc(p.color)}"></label>
-   ${p.stock.map(s=>`<label>Estoque ${esc(sizeName(s.size))}<input data-size="${esc(s.size)}" type="number" min="0" value="${s.qty}"></label>`).join('')}
-   <label style="flex-direction:row;display:flex;align-items:center;gap:8px;min-height:44px"><input name="active" type="checkbox" style="width:auto;min-height:0" ${p.active?'checked':''}> Na loja</label>
-   <button type="submit">Salvar</button><button type="button" class="ghost danger" data-del="${ix}">Excluir</button></form>`;
+function renderProds(){
+  $('prods').innerHTML=S.products.length?S.products.map((p,ix)=>{const st=p.stock.reduce((a,s)=>a+s.qty,0);return `<div class="prow">
+   <div class="th">${cover(p,'ph')}</div>
+   <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')} · ${brl(p.price_cents)} · ${st} em estoque · ${p.images.length} ${p.images.length===1?'foto':'fotos'}</div>
+   <div class="small">${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.qty}`).join(' · ')}</div></div>
+   <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${ix}">Excluir</button></div></div>`}).join('')
+   :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
 }
-function renderProds(){$('prods').innerHTML=S.products.map(prodRow).join('')}
-function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp;$('cShip').value=(+c.ship_cents/100).toFixed(2)}
-function setTab(t){tab=t;for(const x of['Ped','Prod','Cfg']){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}}
+function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+function setTab(t){tab=t;for(const x of['Ped','Prod','Cfg']){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
+  history.replaceState(null,'',t==='Prod'?'#produtos':t==='Cfg'?'#configuracoes':location.pathname)}
 
 document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target;
@@ -130,14 +123,8 @@ document.addEventListener('submit',async e=>{
     }
     if(f.id==='cfgForm'){
       const d=$('cDate').value;
-      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,ship_cents:toCents($('cShip').value)}});
-      toast('Configurações salvas');load();return;
-    }
-    if(f.classList.contains('prod')){
-      const p=S.products[f.dataset.ix];
-      const body={id:p.id||undefined,name:f.elements.name.value,price_cents:toCents(f.elements.price.value),type:f.elements.type.value,color:f.elements.color.value,active:f.elements.active.checked,
-        stock:[...f.querySelectorAll('input[data-size]')].map(i=>({size:i.dataset.size,qty:+i.value||0}))};
-      await api('/api/admin/products',{method:'PUT',body});toast(`${body.name} salvo`);load();
+      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value}});
+      toast('Configurações salvas');load();
     }
   }catch(err){if(err.status===401)showLogin(true);toast(err.message)}
 });
@@ -146,9 +133,7 @@ document.addEventListener('change',async e=>{
   if(t.dataset.st){
     try{await api('/api/admin/orders',{method:'PATCH',body:{code:t.dataset.st,status:t.value}});toast(`${t.dataset.st}: ${t.value}`);load()}
     catch(err){toast(err.message);load()}
-    return;
   }
-  if(t.name==='type'||t.name==='color'){const f=t.closest('form.prod');f.querySelector('.th').innerHTML=art(f.elements.type.value,f.elements.color.value)}
 });
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
@@ -157,18 +142,15 @@ document.addEventListener('click',async e=>{
   if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
   if(t.dataset.del!==undefined){
     const p=S.products[t.dataset.del];
-    if(!p.id){S.products.splice(t.dataset.del,1);renderProds();return}
-    if(!confirm(`Excluir “${p.name}” de vez? O estoque dele some e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
-    try{await api('/api/admin/products',{method:'DELETE',body:{id:p.id}});toast(`${p.name} excluído`);load()}
+    if(!confirm(`Excluir “${p.name}” de vez? O estoque e as fotos dela somem e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
+    try{await api('/api/admin/products',{method:'DELETE',body:{id:p.id}});toast(`${p.name} excluída`);load()}
     catch(err){if(err.status===401)showLogin(true);toast(err.message)}
-    return;
   }
-  if(t.id==='addProd'){S.products.push({id:0,name:'Novo produto',type:'tee',color:'#888888',price_cents:9990,active:true,stock:['P','M','G','GG'].map(s=>({size:s,qty:0,sold:0}))});renderProds();
-    const last=$('prods').lastElementChild;last.scrollIntoView({block:'center'});last.querySelector('input').focus()}
 });
 $('q').addEventListener('input',()=>S&&renderOrders());
 $('fStatus').addEventListener('change',()=>S&&renderOrders());
 setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
+if(location.hash==='#produtos')setTab('Prod');else if(location.hash==='#configuracoes')setTab('Cfg');
 load();
 }
 </script>

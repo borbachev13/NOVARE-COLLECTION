@@ -3,10 +3,14 @@
 Site de drop com sistema próprio de pedidos. Não usa nenhuma integração nem
 dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
 
-- **Loja** (`/`): contagem regressiva, vitrine com estoque ao vivo, carrinho e checkout.
-  O pedido gera um código e mostra a chave PIX ou o WhatsApp da loja.
-- **Painel** (`/painel`): pedidos com busca, filtro e troca de status, além de produtos,
-  estoque, configurações e exportação em CSV. É protegido por senha.
+- **Loja** (`/`): contagem regressiva, vitrine de bolsas com estoque ao vivo, página de cada
+  bolsa (`/#produto-ID`) com fotos, descrição, material, dimensões e variações, carrinho e
+  checkout. O pedido gera um código e mostra a chave PIX ou o WhatsApp da loja. Não há frete
+  no checkout.
+- **Painel** (`/painel`): pedidos com busca, filtro e troca de status, produtos, configurações e
+  exportação em CSV. É protegido por senha.
+- **Cadastro de produto** (`/painel/produto`): fotos (até 8, reduzidas no navegador antes do
+  envio), descrição, material, dimensões, modelo da bolsa e variações com estoque próprio.
 
 ## Rodar
 
@@ -43,8 +47,8 @@ e coloque um Nginx ou Caddy na frente para ter HTTPS.
 
 ## Backup
 
-Todos os dados ficam no arquivo `data/loja.db`. Para fazer backup, basta copiar esse
-arquivo, de preferência com o servidor parado ou usando `sqlite3 loja.db ".backup copia.db"`.
+Todos os dados ficam na pasta de dados: o banco `loja.db` e as fotos em `uploads/`. Para fazer backup, basta copiar essa
+pasta, de preferência com o servidor parado ou usando `sqlite3 loja.db ".backup copia.db"`.
 
 ## O que o servidor garante
 

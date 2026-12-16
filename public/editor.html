@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Produto · Painel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/painel#produtos">PAINEL</a>
+  <a class="btn ghost" href="/painel#produtos" id="backTop" style="color:inherit;border-color:currentColor">Voltar</a>
+</header>
+
+<main class="band"><div class="wrap ed">
+  <h1 id="title" style="font-size:clamp(36px,5vw,52px)">Novo produto</h1>
+  <p class="small" id="loading">Carregando…</p>
+
+  <form id="f" hidden novalidate>
+    <section>
+      <h2>Fotos</h2>
+      <p class="note">A primeira foto é a capa, que aparece na vitrine. Use as setas para mudar a ordem. Até 8 fotos em JPG, PNG ou WebP; elas são reduzidas automaticamente antes do envio.</p>
+      <div class="imgs" id="imgs"></div>
+      <div class="drop" id="drop">
+        <label class="btn ghost" for="file">Adicionar fotos</label>
+        <input id="file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <span class="small">ou arraste as fotos para cá</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Informações</h2>
+      <div class="cfg">
+        <label>Nome da bolsa *<input id="name" required maxlength="80" placeholder="Ex.: Bolsa Tote Couro"></label>
+        <label>Modelo<select id="type"></select></label>
+        <label>Preço (R$) *<input id="price" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00"></label>
+        <label>Material<input id="material" maxlength="120" placeholder="Ex.: Couro legítimo"></label>
+        <label>Dimensões<input id="dimensions" maxlength="120" placeholder="Ex.: 30 x 38 x 12 cm (A x L x P)"></label>
+        <label>Cor do desenho (quando não há foto)<input id="color" type="color" value="#888888"></label>
+      </div>
+      <label style="margin-top:14px">Descrição<textarea id="description" rows="6" maxlength="4000" placeholder="Conte os detalhes: bolsos, fecho, alça, o que cabe dentro, cuidados…"></textarea></label>
+      <div class="small" id="descCount" style="text-align:right"></div>
+    </section>
+
+    <section>
+      <h2>Variações e estoque</h2>
+      <p class="note">Cada variação tem seu estoque, por exemplo uma por cor. Se a bolsa só tem um modelo, deixe uma variação chamada “Único”: a loja não mostra a escolha nesse caso.</p>
+      <div id="vars"></div>
+      <button type="button" class="ghost" id="addVar">Adicionar variação</button>
+    </section>
+
+    <section>
+      <h2>Publicação</h2>
+      <label class="check"><input id="active" type="checkbox" checked> Mostrar na loja</label>
+      <p class="note">Desmarque para esconder a bolsa da loja sem apagar.</p>
+    </section>
+
+    <div class="savebar">
+      <div class="err" id="err" role="alert"></div>
+      <a class="btn ghost" href="/painel#produtos">Cancelar</a>
+      <button type="submit" id="save">Salvar produto</button>
+    </div>
+  </form>
+</div></main>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/common.js"></script>
+<script>
+{
+const id=+new URLSearchParams(location.search).get('id')||0;
+let P={id:0,name:'',type:'tote',color:'#888888',price_cents:0,description:'',material:'',dimensions:'',images:[],active:true,stock:[{size:'Único',qty:0}]};
+let uploading=0,dirty=false,saving=false;
+
+async function load(){
+  try{
+    const d=await api('/api/admin');
+    $('type').innerHTML=d.types.map(t=>`<option value="${t}">${esc(TYPE_NAMES[t]||t)}</option>`).join('');
+    if(id){const p=d.products.find(x=>x.id===id);if(!p){$('loading').textContent='Produto não encontrado. Ele pode ter sido excluído.';return}
+      P=JSON.parse(JSON.stringify(p));if(!d.types.includes(P.type))P.type='tote'}
+    $('title').textContent=id?'Editar produto':'Novo produto';document.title=(id?P.name:'Novo produto')+' · Painel';
+    fill();$('loading').hidden=true;$('f').hidden=false;$('name').focus();
+  }catch(e){if(e.status===401)location.href='/painel';else $('loading').textContent='Não foi possível carregar: '+e.message}
+}
+function fill(){
+  $('name').value=P.name;$('type').value=P.type;$('price').value=P.price_cents?(P.price_cents/100).toFixed(2):'';
+  $('material').value=P.material;$('dimensions').value=P.dimensions;$('color').value=P.color;$('description').value=P.description;$('active').checked=P.active;
+  renderImgs();renderVars();countDesc();
+}
+function countDesc(){$('descCount').textContent=`${$('description').value.length} / 4000`}
+
+function renderImgs(){
+  const n=P.images.length;
+  $('imgs').innerHTML=P.images.map((u,i)=>`<figure class="tile">${safeImg(u)?`<img src="${safeImg(u)}" alt="Foto ${i+1}">`:''}${i===0?'<span class="tag">Capa</span>':''}
+    <figcaption><button type="button" class="mini" data-mv="${i}" data-d="-1" ${i?'':'disabled'} aria-label="Mover para a esquerda">‹</button>
+    <button type="button" class="mini" data-mv="${i}" data-d="1" ${i<n-1?'':'disabled'} aria-label="Mover para a direita">›</button>
+    <button type="button" class="mini danger" data-rm="${i}" aria-label="Remover foto">Remover</button></figcaption></figure>`).join('')
+    +(uploading?Array.from({length:uploading},()=>'<figure class="tile up"><span class="small">Enviando…</span></figure>').join(''):'')
+    +(!n&&!uploading?`<figure class="tile empty">${art($('type').value||P.type,$('color').value||P.color)}<span class="small">Sem fotos: a loja mostra este desenho</span></figure>`:'');
+  $('drop').hidden=n+uploading>=8;
+}
+function renderVars(){
+  $('vars').innerHTML=P.stock.map((s,i)=>`<div class="vrow">
+    <label>Variação<input data-vs="${i}" value="${esc(s.size)}" maxlength="40" placeholder="Ex.: Preto"></label>
+    <label>Estoque<input data-vq="${i}" type="number" min="0" inputmode="numeric" value="${s.qty}"></label>
+    ${s.sold?`<span class="small">${s.sold} vendidas</span>`:''}
+    <button type="button" class="ghost danger" data-vr="${i}" ${P.stock.length>1?'':'disabled'}>Remover</button></div>`).join('');
+}
+
+// Reduz a foto para no máximo 1600 px e envia ao servidor.
+async function shrink(file){
+  const bmp=await createImageBitmap(file);
+  const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close?.();
+  let b=await new Promise(r=>c.toBlob(r,'image/webp',.85));
+  if(!b||b.type!=='image/webp')b=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+  return b;
+}
+async function addFiles(files){
+  const list=[...files].filter(f=>/^image\//.test(f.type)).slice(0,8-P.images.length-uploading);
+  if(!list.length){toast('Escolha fotos em JPG, PNG ou WebP');return}
+  uploading+=list.length;renderImgs();
+  for(const f of list){
+    try{
+      let blob;try{blob=await shrink(f)}catch{throw new Error(`Não consegui abrir “${f.name}”. Use JPG, PNG ou WebP.`)}
+      const r=await fetch('/api/admin/upload',{method:'POST',headers:{'Content-Type':blob.type},body:blob,credentials:'same-origin'});
+      const d=await r.json().catch(()=>({}));
+      if(r.status===401){location.href='/painel';return}
+      if(!r.ok)throw new Error(d.error||'Falha no envio');
+      P.images.push(d.url);dirty=true;
+    }catch(e){toast(e.message)}
+    finally{uploading--;renderImgs()}
+  }
+}
+
+function collect(){
+  P.name=$('name').value.trim();P.type=$('type').value;P.color=$('color').value;
+  P.price_cents=Math.round(parseFloat(String($('price').value).replace(',','.'))*100);
+  P.material=$('material').value.trim();P.dimensions=$('dimensions').value.trim();P.description=$('description').value.trim();P.active=$('active').checked;
+}
+function check(){
+  if(!P.name)return['name','Dê um nome à bolsa.'];
+  if(!(P.price_cents>0))return['price','Informe o preço.'];
+  if(P.stock.some(s=>!s.size.trim()))return[null,'Dê um nome a cada variação.'];
+  const names=P.stock.map(s=>s.size.trim().toLowerCase());if(new Set(names).size!==names.length)return[null,'Há variações com o mesmo nome.'];
+  if(uploading)return[null,'Espere as fotos terminarem de enviar.'];
+  return null;
+}
+
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();if(saving)return;collect();
+  const problem=check();$('err').textContent=problem?problem[1]:'';
+  if(problem){if(problem[0])$(problem[0]).focus();return}
+  saving=true;$('save').disabled=true;$('save').textContent='Salvando…';
+  try{
+    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0))}))}});
+    dirty=false;location.href='/painel#produtos';
+  }catch(err){if(err.status===401){location.href='/painel';return}$('err').textContent=err.message;$('save').disabled=false;$('save').textContent='Salvar produto';saving=false}
+});
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.mv!==undefined){const i=+t.dataset.mv,j=i+ +t.dataset.d;[P.images[i],P.images[j]]=[P.images[j],P.images[i]];dirty=true;renderImgs();return}
+  if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderImgs();return}
+  if(t.dataset.vr!==undefined){P.stock.splice(+t.dataset.vr,1);dirty=true;renderVars();return}
+  if(t.id==='addVar'){P.stock.push({size:'',qty:0});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
+});
+document.addEventListener('input',e=>{
+  const t=e.target;dirty=true;
+  if(t.dataset.vs!==undefined)P.stock[+t.dataset.vs].size=t.value;
+  if(t.dataset.vq!==undefined)P.stock[+t.dataset.vq].qty=+t.value||0;
+  if(t.id==='description')countDesc();
+  if((t.id==='color'||t.id==='type')&&!P.images.length)renderImgs();
+});
+$('type').addEventListener('change',()=>{if(!P.images.length)renderImgs()});
+$('file').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
+const dz=$('drop');
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('over')}));
+dz.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
+window.addEventListener('beforeunload',e=>{if(dirty&&!saving){e.preventDefault();e.returnValue=''}});
+load();
+}
+</script>
+</body>
+</html>

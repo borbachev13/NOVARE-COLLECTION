@@ -1,4 +1,4 @@
-// Loja de drop: servidor próprio, sem dependências externas.
+// Loja de drop de bolsas: servidor próprio, sem dependências externas.
 // Requer Node 22.13+ (usa o SQLite embutido do Node).
 'use strict';
 const http = require('node:http');
@@ -13,17 +13,19 @@ const RAILWAY_VOLUME = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
 const ON_RAILWAY = !!(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_ENVIRONMENT_NAME);
 const DATA_DIR = RAILWAY_VOLUME || process.env.DATA_DIR || path.join(__dirname, 'data');
 const STORAGE_OK = !ON_RAILWAY || !!RAILWAY_VOLUME;
+const UPLOADS = path.join(DATA_DIR, 'uploads');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
 const STATUS = ['Aguardando pagamento', 'Pago', 'Enviado', 'Entregue', 'Cancelado'];
-const TYPES = ['tee', 'hoodie', 'cap', 'shorts'];
+const TYPES = ['tote', 'ombro', 'transversal', 'mochila', 'clutch', 'pochete'];
+const IMG_RE = /^\/img\/[a-f0-9]{32}\.(jpg|png|webp)$/;
 
 if (!ADMIN_PASSWORD) {
   console.error('Defina a senha do painel: ADMIN_PASSWORD=suasenha node server.js');
   process.exit(1);
 }
-fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS, { recursive: true });
 
 /* ---------- banco ---------- */
 const db = new DatabaseSync(path.join(DATA_DIR, 'loja.db'));
@@ -46,20 +48,26 @@ CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
 `);
+// Colunas novas (bancos criados antes delas ganham as colunas sem perder nada).
+{
+  const have = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
+  for (const [col, def] of [['description', "TEXT NOT NULL DEFAULT ''"], ['material', "TEXT NOT NULL DEFAULT ''"], ['dimensions', "TEXT NOT NULL DEFAULT ''"], ['images', "TEXT NOT NULL DEFAULT '[]'"]])
+    if (!have.includes(col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${def}`);
+}
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', ship_cents: '1990' };
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '' };
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
-// Produtos iniciais só na primeira execução (banco vazio). Edite pelo painel.
+// Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
 if (db.prepare('SELECT COUNT(*) n FROM products').get().n === 0) {
   const seed = [
-    ['Camiseta Box Logo', 'tee', '#111111', 14990, { P: 10, M: 15, G: 12, GG: 5 }],
-    ['Moletom Heavy', 'hoodie', '#ff3b1f', 32990, { P: 5, M: 8, G: 7, GG: 3 }],
-    ['Boné Six Panel', 'cap', '#f3f1ee', 11990, { U: 20 }],
-    ['Bermuda Nylon', 'shorts', '#2f3a2f', 18990, { P: 4, M: 6, G: 5, GG: 2 }],
+    ['Bolsa Tote Couro', 'tote', '#8a4b2d', 38990, 'Tote ampla com alças reforçadas, cabe notebook de 14". Forro interno com bolso de zíper.', 'Couro legítimo', '30 x 38 x 12 cm', { Caramelo: 6, Preto: 8 }],
+    ['Transversal Mini', 'transversal', '#111111', 22990, 'Compacta, com alça regulável e fecho magnético. Cabe celular, carteira e chaves.', 'Couro sintético', '16 x 22 x 6 cm', { Único: 12 }],
+    ['Mochila Urbana', 'mochila', '#2f3a2f', 34990, 'Mochila com bolso frontal, compartimento acolchoado e alças ajustáveis.', 'Nylon resinado', '42 x 30 x 14 cm', { Único: 7 }],
+    ['Clutch Noite', 'clutch', '#ff3b1f', 17990, 'Clutch de mão com alça de corrente removível.', 'Couro sintético', '13 x 24 x 4 cm', { Único: 10 }],
   ];
-  seed.forEach(([name, type, color, price, st], i) => {
-    const { lastInsertRowid: id } = db.prepare('INSERT INTO products(name,type,color,price_cents,position) VALUES(?,?,?,?,?)').run(name, type, color, price, i);
+  seed.forEach(([name, type, color, price, desc, mat, dim, st], i) => {
+    const { lastInsertRowid: id } = db.prepare('INSERT INTO products(name,type,color,price_cents,position,description,material,dimensions) VALUES(?,?,?,?,?,?,?,?)').run(name, type, color, price, i, desc, mat, dim);
     for (const [s, q] of Object.entries(st)) db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?)').run(id, s, q);
   });
 }
@@ -69,11 +77,13 @@ function tx(fn) {
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 const getCfg = () => Object.fromEntries(db.prepare('SELECT k,v FROM config').all().map(r => [r.k, r.v]));
+const parseImgs = s => { try { const a = JSON.parse(s); return Array.isArray(a) ? a.filter(x => IMG_RE.test(x)) : []; } catch { return []; } };
 function getProducts(all) {
   const ps = db.prepare(`SELECT * FROM products ${all ? '' : 'WHERE active=1'} ORDER BY position, id`).all();
   const st = db.prepare('SELECT * FROM stock WHERE product_id=? ORDER BY rowid');
   return ps.map(p => ({
     id: p.id, name: p.name, type: p.type, color: p.color, price_cents: p.price_cents, active: !!p.active,
+    description: p.description, material: p.material, dimensions: p.dimensions, images: parseImgs(p.images),
     stock: st.all(p.id).map(s => ({ size: s.size, qty: s.qty, sold: s.sold })),
   }));
 }
@@ -83,6 +93,17 @@ function getOrders() {
   return os.map(o => ({ ...o, items: it.all(o.code) }));
 }
 const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
+
+// Apaga fotos que nenhum produto usa mais (com mais de 1 hora, para não pegar envios em andamento).
+function cleanUploads() {
+  try {
+    const used = new Set(db.prepare('SELECT images FROM products').all().flatMap(r => parseImgs(r.images)).map(u => u.slice(5)));
+    for (const f of fs.readdirSync(UPLOADS)) {
+      const full = path.join(UPLOADS, f);
+      if (!used.has(f) && Date.now() - fs.statSync(full).mtimeMs > 3600e3) fs.unlinkSync(full);
+    }
+  } catch (e) { console.error('Limpeza de fotos:', e.message); }
+}
 
 /* ---------- sessão do painel ---------- */
 const SECRET = (() => {
@@ -107,7 +128,7 @@ function passOk(p) {
 }
 
 /* ---------- http ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' };
 function send(res, code, body, extra = {}) {
   const json = typeof body !== 'string';
@@ -116,18 +137,23 @@ function send(res, code, body, extra = {}) {
 }
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const bad = msg => { throw new HttpError(400, msg); };
-function readJson(req) {
+function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    req.on('data', c => { size += c.length; if (size > 64e3) { reject(new HttpError(413, 'Requisição grande demais')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}); } catch { reject(new HttpError(400, 'JSON inválido')); } });
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new HttpError(413, 'Arquivo ou requisição grande demais')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+async function readJson(req) {
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) throw new HttpError(415, 'Use JSON');
+  const b = await readBody(req, 64e3);
+  try { return b.length ? JSON.parse(b) : {}; } catch { throw new HttpError(400, 'JSON inválido'); }
 }
 const str = (v, max, req = true) => { const s = String(v ?? '').trim(); if (req && !s) bad('Preencha todos os campos obrigatórios'); return s.slice(0, max); };
 function newCode() {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c;
-  do { c = 'DRP-' + Array.from(crypto.randomBytes(5), b => a[b % a.length]).join(''); }
+  do { c = 'NVR-' + Array.from(crypto.randomBytes(5), b => a[b % a.length]).join(''); }
   while (db.prepare('SELECT 1 FROM orders WHERE code=?').get(c));
   return c;
 }
@@ -139,7 +165,7 @@ function changeStock(code, dir) { // dir -1 devolve, +1 retira
 const routes = {
   'GET /api/store': () => {
     const c = getCfg();
-    return { cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, ship_cents: +c.ship_cents, open: dropOpen(c) }, products: getProducts(false) };
+    return { cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) }, products: getProducts(false) };
   },
 
   'POST /api/orders': async req => {
@@ -159,15 +185,14 @@ const routes = {
         if (!(qty >= 1 && qty <= 20)) bad('Quantidade inválida');
         const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(+it.id);
         const s = p && db.prepare('SELECT * FROM stock WHERE product_id=? AND size=?').get(p.id, String(it.size));
-        if (!p || !s) bad('Produto indisponível');
+        if (!p || !s) bad('Produto indisponível. Recarregue a página.');
         if (s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
         db.prepare('UPDATE stock SET qty=qty-?, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
         lines.push({ product_id: p.id, name: p.name, size: s.size, qty, price_cents: p.price_cents });
       }
-      const ship = +cfg.ship_cents || 0;
-      const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0) + ship;
+      const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
       const code = newCode();
-      db.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(code, Date.now(), o.name, o.whatsapp, o.email, o.cep.replace(/\D/g, ''), o.address, pay, ship, total, STATUS[0]);
+      db.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(code, Date.now(), o.name, o.whatsapp, o.email, o.cep.replace(/\D/g, ''), o.address, pay, 0, total, STATUS[0]);
       for (const l of lines) db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.qty, l.price_cents);
       return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp };
     });
@@ -185,7 +210,7 @@ const routes = {
   },
   'POST /api/logout': (req, res) => { res.setHeader('Set-Cookie', 'adm=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return { ok: true }; },
 
-  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
+  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, types: TYPES, storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
 
   'PATCH /api/admin/orders': async req => {
     const b = await readJson(req);
@@ -200,46 +225,67 @@ const routes = {
     });
   },
 
+  // Recebe uma foto (corpo cru, JPEG/PNG/WebP, até 8 MB) e devolve o endereço dela.
+  'POST /api/admin/upload': async req => {
+    const buf = await readBody(req, 8 * 1024 * 1024);
+    let ext = '';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ext = 'jpg';
+    else if (buf.subarray(0, 4).toString('hex') === '89504e47') ext = 'png';
+    else if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') ext = 'webp';
+    if (!ext) bad('Envie uma foto em JPG, PNG ou WebP');
+    const name = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(UPLOADS, name), buf);
+    return { url: `/img/${name}` };
+  },
+
   'PUT /api/admin/products': async req => {
     const b = await readJson(req);
-    const name = str(b.name, 80), type = TYPES.includes(b.type) ? b.type : 'tee';
+    const name = str(b.name, 80), type = TYPES.includes(b.type) ? b.type : 'tote';
     const color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#888888';
     const price = Math.round(+b.price_cents); if (!(price >= 0)) bad('Preço inválido');
-    const stock = Array.isArray(b.stock) ? b.stock.slice(0, 12) : [];
-    return tx(() => {
+    const description = str(b.description, 4000, false), material = str(b.material, 120, false), dimensions = str(b.dimensions, 120, false);
+    const images = JSON.stringify((Array.isArray(b.images) ? b.images : []).filter(u => IMG_RE.test(u)).slice(0, 8));
+    const variants = (Array.isArray(b.stock) ? b.stock : []).slice(0, 20).map(s => ({ size: str(s.size, 40), qty: Math.max(0, Math.floor(+s.qty || 0)) }));
+    if (!variants.length) bad('Cadastre pelo menos uma variação');
+    if (new Set(variants.map(v => v.size.toLowerCase())).size !== variants.length) bad('Há variações com o mesmo nome');
+    const out = tx(() => {
       let id = +b.id;
       if (id) {
         if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
-        db.prepare('UPDATE products SET name=?,type=?,color=?,price_cents=?,active=? WHERE id=?').run(name, type, color, price, b.active === false ? 0 : 1, id);
+        db.prepare('UPDATE products SET name=?,type=?,color=?,price_cents=?,active=?,description=?,material=?,dimensions=?,images=? WHERE id=?')
+          .run(name, type, color, price, b.active === false ? 0 : 1, description, material, dimensions, images, id);
       } else {
         const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM products').get().p;
-        id = Number(db.prepare('INSERT INTO products(name,type,color,price_cents,position) VALUES(?,?,?,?,?)').run(name, type, color, price, pos).lastInsertRowid);
+        id = Number(db.prepare('INSERT INTO products(name,type,color,price_cents,position,active,description,material,dimensions,images) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          .run(name, type, color, price, pos, b.active === false ? 0 : 1, description, material, dimensions, images).lastInsertRowid);
       }
-      for (const s of stock) {
-        const size = str(s.size, 6), qty = Math.max(0, Math.floor(+s.qty || 0));
-        db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty').run(id, size, qty);
-      }
+      const keep = variants.map(v => v.size);
+      for (const s of db.prepare('SELECT size FROM stock WHERE product_id=?').all(id))
+        if (!keep.includes(s.size)) db.prepare('DELETE FROM stock WHERE product_id=? AND size=?').run(id, s.size);
+      for (const v of variants)
+        db.prepare('INSERT INTO stock(product_id,size,qty) VALUES(?,?,?) ON CONFLICT(product_id,size) DO UPDATE SET qty=excluded.qty').run(id, v.size, v.qty);
       return { id };
     });
+    cleanUploads();
+    return out;
   },
 
   'DELETE /api/admin/products': async req => {
     const id = Math.floor(+(await readJson(req)).id);
-    return tx(() => {
+    const out = tx(() => {
       if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
-      // Os pedidos antigos guardam nome, tamanho e preço da peça, então continuam completos.
+      // Os pedidos antigos guardam nome, variação e preço, então continuam completos.
       db.prepare('DELETE FROM stock WHERE product_id=?').run(id);
       db.prepare('DELETE FROM products WHERE id=?').run(id);
       return { ok: true };
     });
+    cleanUploads();
+    return out;
   },
 
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
-    const v = {
-      name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false),
-      whatsapp: str(b.whatsapp, 30, false), ship_cents: String(Math.max(0, Math.round(+b.ship_cents || 0))),
-    };
+    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false) };
     if (v.date && isNaN(new Date(v.date))) bad('Data inválida');
     tx(() => { for (const [k, x] of Object.entries(v)) db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, x); });
     return { ok: true };
@@ -255,30 +301,36 @@ const routes = {
   },
 };
 
-function serveStatic(req, res) {
-  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (p === '/' || p === '/painel') p = p === '/' ? '/index.html' : '/painel.html';
-  const file = path.normalize(path.join(PUBLIC, p));
-  if (!file.startsWith(PUBLIC + path.sep)) return send(res, 404, 'Não encontrado');
+const PAGES = { '/': 'index.html', '/painel': 'painel.html', '/painel/produto': 'editor.html' };
+function serveFile(res, file, cache) {
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'Não encontrado');
-    res.writeHead(200, { ...HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { ...HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
     res.end(data);
   });
 }
+function serveStatic(req, res, pathname) {
+  if (pathname.startsWith('/img/')) {
+    if (!IMG_RE.test(pathname)) return send(res, 404, 'Não encontrado');
+    return serveFile(res, path.join(UPLOADS, pathname.slice(5)), 'public, max-age=31536000, immutable');
+  }
+  const p = PAGES[pathname] ? '/' + PAGES[pathname] : pathname;
+  const file = path.normalize(path.join(PUBLIC, p));
+  if (!file.startsWith(PUBLIC + path.sep)) return send(res, 404, 'Não encontrado');
+  serveFile(res, file, 'no-cache');
+}
 
 http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
-  const key = `${req.method} ${url.pathname}`;
-  const fn = routes[key];
+  let url;
+  try { url = new URL(req.url, 'http://x'); decodeURIComponent(url.pathname); } catch { return send(res, 400, 'Endereço inválido'); }
+  const fn = routes[`${req.method} ${url.pathname}`];
   if (!fn) {
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Rota não encontrada' });
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Método não permitido');
-    return serveStatic(req, res);
+    return serveStatic(req, res, decodeURIComponent(url.pathname));
   }
   try {
     if (url.pathname.startsWith('/api/admin') && !isAdmin(req)) throw new HttpError(401, 'Faça login no painel');
-    if (req.method !== 'GET' && req.headers['content-type'] && !req.headers['content-type'].startsWith('application/json')) throw new HttpError(415, 'Use JSON');
     const out = await fn(req, res);
     if (!res.headersSent) send(res, 200, out);
   } catch (e) {
@@ -289,5 +341,6 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`Loja no ar: http://localhost:${PORT}  ·  painel: http://localhost:${PORT}/painel`);
   console.log(`Banco de dados em: ${path.join(DATA_DIR, 'loja.db')}`);
-  if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
+  if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
+  cleanUploads();
 });
