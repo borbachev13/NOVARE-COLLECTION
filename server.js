@@ -219,6 +219,17 @@ const routes = {
     });
   },
 
+  'DELETE /api/admin/products': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    return tx(() => {
+      if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
+      // Os pedidos antigos guardam nome, tamanho e preço da peça, então continuam completos.
+      db.prepare('DELETE FROM stock WHERE product_id=?').run(id);
+      db.prepare('DELETE FROM products WHERE id=?').run(id);
+      return { ok: true };
+    });
+  },
+
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
     const v = {

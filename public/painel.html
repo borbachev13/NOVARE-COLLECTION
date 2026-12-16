@@ -43,7 +43,7 @@
     </div>
 
     <div id="pProd" hidden>
-      <p class="note">Cada produto salva quando você clica em “Salvar”. Para tirar um produto da loja sem perder o histórico, desmarque “Na loja”.</p>
+      <p class="note">Cada produto salva quando você clica em “Salvar”. Para esconder um produto por um tempo, desmarque “Na loja”. “Excluir” apaga o produto de vez; os pedidos antigos dele continuam no painel.</p>
       <div id="prods"></div>
       <div class="bar" style="margin-top:16px"><button id="addProd">Adicionar produto</button></div>
     </div>
@@ -112,7 +112,7 @@ function prodRow(p,ix){
    <label>Cor<input name="color" type="color" value="${esc(p.color)}"></label>
    ${p.stock.map(s=>`<label>Estoque ${esc(sizeName(s.size))}<input data-size="${esc(s.size)}" type="number" min="0" value="${s.qty}"></label>`).join('')}
    <label style="flex-direction:row;display:flex;align-items:center;gap:8px;min-height:44px"><input name="active" type="checkbox" style="width:auto;min-height:0" ${p.active?'checked':''}> Na loja</label>
-   <button type="submit">Salvar</button></form>`;
+   <button type="submit">Salvar</button><button type="button" class="ghost danger" data-del="${ix}">Excluir</button></form>`;
 }
 function renderProds(){$('prods').innerHTML=S.products.map(prodRow).join('')}
 function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp;$('cShip').value=(+c.ship_cents/100).toFixed(2)}
@@ -153,6 +153,14 @@ document.addEventListener('click',async e=>{
   if(t.id==='tPed'||t.id==='tProd'||t.id==='tCfg')setTab(t.id.slice(1));
   if(t.id==='reload')load();
   if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
+  if(t.dataset.del!==undefined){
+    const p=S.products[t.dataset.del];
+    if(!p.id){S.products.splice(t.dataset.del,1);renderProds();return}
+    if(!confirm(`Excluir “${p.name}” de vez? O estoque dele some e não dá para desfazer. Os pedidos antigos continuam no painel.`))return;
+    try{await api('/api/admin/products',{method:'DELETE',body:{id:p.id}});toast(`${p.name} excluído`);load()}
+    catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
   if(t.id==='addProd'){S.products.push({id:0,name:'Novo produto',type:'tee',color:'#888888',price_cents:9990,active:true,stock:['P','M','G','GG'].map(s=>({size:s,qty:0,sold:0}))});renderProds();
     const last=$('prods').lastElementChild;last.scrollIntoView({block:'center'});last.querySelector('input').focus()}
 });

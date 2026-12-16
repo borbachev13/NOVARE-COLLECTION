@@ -88,3 +88,4 @@ td select{min-width:150px}
 @media(prefers-reduced-motion:reduce){aside{transition:none}}
 @media(max-width:600px){header .logo{font-size:22px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 td:first-child{white-space:nowrap}
+button.danger{color:var(--red2);border-color:var(--red2)}
