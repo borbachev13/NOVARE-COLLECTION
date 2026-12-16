@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Painel da loja</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/painel" id="logo">PAINEL</a>
+  <a class="btn ghost" href="/" style="color:inherit;border-color:currentColor">Ver loja</a>
+  <button class="ghost" id="logout" style="color:inherit;border-color:currentColor" hidden>Sair</button>
+</header>
+
+<form class="login band" id="loginForm" hidden>
+  <h1 style="font-size:44px">Entrar no painel</h1>
+  <label>Senha<input id="pw" type="password" autocomplete="current-password" required></label>
+  <div class="err" id="loginErr" role="alert"></div>
+  <button type="submit">Entrar</button>
+</form>
+
+<main id="app" hidden>
+  <section class="band"><div class="wrap">
+    <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="title">Painel da loja</h1><button class="ghost" id="reload">Atualizar</button></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="tabs" role="tablist">
+      <button id="tPed" class="on">Pedidos</button>
+      <button id="tProd">Produtos</button>
+      <button id="tCfg">Configurações</button>
+    </div>
+
+    <div id="pPed">
+      <div class="bar">
+        <label>Buscar<input id="q" placeholder="Código, nome ou WhatsApp"></label>
+        <label>Status<select id="fStatus"><option value="">Todos</option></select></label>
+        <a class="btn ghost" href="/api/admin/orders.csv">Baixar CSV</a>
+      </div>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Código</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th></tr></thead><tbody id="orders"></tbody></table></div>
+    </div>
+
+    <div id="pProd" hidden>
+      <p class="note">Cada produto salva quando você clica em “Salvar”. Para tirar um produto da loja sem perder o histórico, desmarque “Na loja”.</p>
+      <div id="prods"></div>
+      <div class="bar" style="margin-top:16px"><button id="addProd">Adicionar produto</button></div>
+    </div>
+
+    <div id="pCfg" hidden>
+      <form id="cfgForm">
+        <div class="cfg">
+          <label>Nome da loja<input id="cName" required maxlength="40"></label>
+          <label>Nome do drop<input id="cDrop" required maxlength="60"></label>
+          <label>Abertura do drop<input id="cDate" type="datetime-local"></label>
+          <label>Chave PIX<input id="cPix" maxlength="120"></label>
+          <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
+          <label>Frete fixo (R$)<input id="cShip" type="number" min="0" step="0.01"></label>
+        </div>
+        <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
+        <div class="bar"><button type="submit">Salvar configurações</button></div>
+      </form>
+    </div>
+  </div></section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/common.js"></script>
+<script>
+{
+let S=null,tab='Ped';
+const TYPES=[['tee','Camiseta'],['hoodie','Moletom'],['cap','Boné'],['shorts','Bermuda']];
+const pad=n=>String(n).padStart(2,'0');
+const toLocalInput=iso=>{if(!iso)return'';const d=new Date(iso);return isNaN(d)?'':`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
+const toCents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
+
+function showLogin(v){$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
+async function load(){
+  try{S=await api('/api/admin');showLogin(false);render()}
+  catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
+}
+
+function render(){
+  const valid=S.orders.filter(o=>o.status!=='Cancelado'),waiting=valid.filter(o=>o.status==='Aguardando pagamento');
+  const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
+  $('kpis').innerHTML=[[brl(sum(valid)-sum(waiting)),'Faturamento confirmado'],[brl(sum(waiting)),'Aguardando pagamento'],[valid.length,'Pedidos ativos'],
+    [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Peças vendidas'],[S.products.filter(p=>p.active).reduce((a,p)=>a+p.stock.reduce((b,s)=>b+s.qty,0),0),'Peças em estoque']]
+    .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
+  if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
+  $('title').textContent='Painel · '+S.cfg.name;
+  renderOrders();renderProds();renderCfg();
+}
+
+function renderOrders(){
+  const q=$('q').value.toLowerCase(),fs=$('fStatus').value;
+  const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[o.code,o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)));
+  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><b>${esc(o.code)}</b></td>
+   <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
+   <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div><div class="small">${esc(o.address)} · CEP ${esc(o.cep)}</div></td>
+   <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)} (${esc(sizeName(i.size))})`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay)}</td>
+   <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(o.code)}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td></tr>`).join('')
+   :`<tr><td colspan="7">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
+}
+
+function prodRow(p,ix){
+  return `<form class="prod" data-ix="${ix}">
+   <div class="th">${art(p.type,p.color)}</div>
+   <label>Nome<input name="name" value="${esc(p.name)}" required maxlength="80"></label>
+   <label>Preço (R$)<input name="price" type="number" step="0.01" min="0" value="${(p.price_cents/100).toFixed(2)}"></label>
+   <label>Tipo<select name="type">${TYPES.map(([v,l])=>`<option value="${v}" ${v===p.type?'selected':''}>${l}</option>`).join('')}</select></label>
+   <label>Cor<input name="color" type="color" value="${esc(p.color)}"></label>
+   ${p.stock.map(s=>`<label>Estoque ${esc(sizeName(s.size))}<input data-size="${esc(s.size)}" type="number" min="0" value="${s.qty}"></label>`).join('')}
+   <label style="flex-direction:row;display:flex;align-items:center;gap:8px;min-height:44px"><input name="active" type="checkbox" style="width:auto;min-height:0" ${p.active?'checked':''}> Na loja</label>
+   <button type="submit">Salvar</button></form>`;
+}
+function renderProds(){$('prods').innerHTML=S.products.map(prodRow).join('')}
+function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp;$('cShip').value=(+c.ship_cents/100).toFixed(2)}
+function setTab(t){tab=t;for(const x of['Ped','Prod','Cfg']){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}}
+
+document.addEventListener('submit',async e=>{
+  e.preventDefault();const f=e.target;
+  try{
+    if(f.id==='loginForm'){
+      $('loginErr').textContent='';
+      try{await api('/api/login',{method:'POST',body:{password:$('pw').value}});$('pw').value='';load()}catch(err){$('loginErr').textContent=err.message}
+      return;
+    }
+    if(f.id==='cfgForm'){
+      const d=$('cDate').value;
+      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,ship_cents:toCents($('cShip').value)}});
+      toast('Configurações salvas');load();return;
+    }
+    if(f.classList.contains('prod')){
+      const p=S.products[f.dataset.ix];
+      const body={id:p.id||undefined,name:f.elements.name.value,price_cents:toCents(f.elements.price.value),type:f.elements.type.value,color:f.elements.color.value,active:f.elements.active.checked,
+        stock:[...f.querySelectorAll('input[data-size]')].map(i=>({size:i.dataset.size,qty:+i.value||0}))};
+      await api('/api/admin/products',{method:'PUT',body});toast(`${body.name} salvo`);load();
+    }
+  }catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  if(t.dataset.st){
+    try{await api('/api/admin/orders',{method:'PATCH',body:{code:t.dataset.st,status:t.value}});toast(`${t.dataset.st}: ${t.value}`);load()}
+    catch(err){toast(err.message);load()}
+    return;
+  }
+  if(t.name==='type'||t.name==='color'){const f=t.closest('form.prod');f.querySelector('.th').innerHTML=art(f.elements.type.value,f.elements.color.value)}
+});
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('button');if(!t)return;
+  if(t.id==='tPed'||t.id==='tProd'||t.id==='tCfg')setTab(t.id.slice(1));
+  if(t.id==='reload')load();
+  if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
+  if(t.id==='addProd'){S.products.push({id:0,name:'Novo produto',type:'tee',color:'#888888',price_cents:9990,active:true,stock:['P','M','G','GG'].map(s=>({size:s,qty:0,sold:0}))});renderProds();
+    const last=$('prods').lastElementChild;last.scrollIntoView({block:'center'});last.querySelector('input').focus()}
+});
+$('q').addEventListener('input',()=>S&&renderOrders());
+$('fStatus').addEventListener('change',()=>S&&renderOrders());
+setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
+load();
+}
+</script>
+</body>
+</html>

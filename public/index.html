@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drop</title>
+<meta name="description" content="Drop de peças em tiragem limitada. Quando acabar, acabou.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/" id="logo">DROP</a>
+  <button id="cartBtn" aria-label="Abrir carrinho">Carrinho (0)</button>
+</header>
+<main>
+  <section class="band hero">
+    <div>
+      <span class="live" id="liveTag">Carregando…</span>
+      <h1 id="dropTitle">Drop</h1>
+      <p>Peças em tiragem limitada. Quando acabar, acabou: sem reposição.</p>
+      <div class="clock" id="clock" aria-live="polite"></div>
+    </div>
+    <svg viewBox="0 0 400 400" role="img" aria-label="Camiseta do drop">
+      <circle cx="200" cy="200" r="170" fill="#111" opacity=".12"/>
+      <ellipse cx="205" cy="372" rx="130" ry="14" fill="#111" opacity=".25"/>
+      <path d="M140 70 L95 85 L40 140 L78 185 L110 160 L110 350 Q200 362 290 350 L290 160 L322 185 L360 140 L305 85 L260 70 Q200 112 140 70Z" fill="#111"/>
+      <path d="M260 70 L305 85 L360 140 L322 185 L290 160 L290 350 Q250 356 225 358 Q262 250 260 70Z" fill="#000" opacity=".35"/>
+      <path d="M140 70 Q200 112 260 70 Q200 96 140 70Z" fill="#2b2b2b"/>
+      <text x="200" y="230" text-anchor="middle" font-family="Anton,Impact,sans-serif" font-size="64" fill="#ff3b1f">DROP</text>
+      <text x="200" y="262" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" font-weight="700" fill="#fff" id="heroNum"></text>
+    </svg>
+  </section>
+  <section class="band"><div class="wrap">
+    <h2 style="font-size:clamp(34px,5vw,52px)">As peças</h2>
+    <p class="small" id="shopNote">Carregando o estoque…</p>
+    <div class="grid" id="grid"></div>
+  </div></section>
+  <section class="band" style="background:var(--soft)"><div class="wrap">
+    <h2 style="font-size:clamp(34px,5vw,52px)">Como funciona</h2>
+    <div class="steps">
+      <div><b>Escolha</b>Selecione a peça e o tamanho antes que o estoque acabe.</div>
+      <div><b>Peça</b>Preencha seus dados. Você recebe o código do pedido na hora.</div>
+      <div><b>Pague</b>PIX com a chave da loja, ou combine direto no WhatsApp.</div>
+      <div><b>Receba</b>Postamos em até 3 dias úteis após o pagamento confirmado.</div>
+    </div>
+  </div></section>
+</main>
+<footer class="band"><div class="wrap"><span class="disp" style="font-size:28px" id="footName">DROP</span><span id="footInfo" class="small" style="color:inherit"></span></div></footer>
+
+<div class="shade" id="shade"></div>
+<aside id="drawer" aria-label="Carrinho">
+  <div class="hd"><h2 style="font-size:28px">Carrinho</h2><button class="ghost" id="closeCart">Fechar</button></div>
+  <div class="bd" id="cartBody"></div>
+</aside>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/common.js"></script>
+<script>
+{
+let store=null,stage='cart',lastOrder=null,sending=false;
+const pick={};
+let cart=[];try{cart=JSON.parse(localStorage.getItem('cart'))||[]}catch{}
+const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
+const pad=n=>String(n).padStart(2,'0');
+const prod=id=>store?.products.find(p=>p.id===id);
+const stockOf=(p,s)=>p?.stock.find(x=>x.size===s)?.qty??0;
+const isOpen=()=>store&&(!store.cfg.date||new Date(store.cfg.date)<=new Date());
+
+async function load(){
+  try{store=await api('/api/store');renderBrand();renderShop();renderCart();tick()}
+  catch(e){if(!store)$('shopNote').textContent='Não foi possível carregar a loja. Tente recarregar a página.'}
+}
+
+function renderBrand(){
+  const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;document.title=`${c.name} · ${c.drop}`;
+  $('dropTitle').textContent=c.drop;$('heroNum').textContent=c.drop.replace(/^drop\s*/i,'').toUpperCase();
+  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Envio para todo o Brasil';
+}
+
+function renderShop(){
+  const open=isOpen();
+  $('grid').innerHTML=store.products.map(p=>{
+    const l=p.stock.reduce((a,s)=>a+s.qty,0),tot=l+p.stock.reduce((a,s)=>a+s.sold,0),pct=tot?Math.round(l/tot*100):0,sel=pick[p.id];
+    return `<article class="card"><div class="pic">${art(p.type,p.color)}${l?'':'<span class="tag out">Esgotado</span>'}${l&&l<=10?`<span class="tag">Últimas ${l}</span>`:''}</div>
+    <div class="body"><h3>${esc(p.name)}</h3><div class="price">${brl(p.price_cents)}</div>
+    <div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}</button>`).join('')}</div>
+    <div><div class="meter"><i style="width:${pct}%"></i></div><div class="small">${l} de ${tot} restantes</div></div>
+    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?'Adicionar':'Abre no drop'}</button></div></article>`}).join('');
+  $('shopNote').textContent=open?'Drop aberto. O estoque é atualizado ao vivo.':'A compra libera quando o relógio zerar. Já dá pra escolher o tamanho.';
+}
+
+function tick(){
+  if(!store)return;
+  const d=store.cfg.date?new Date(store.cfg.date)-new Date():0;
+  if(d<=0){$('liveTag').textContent='Drop aberto';$('clock').innerHTML='<div><b>NO AR</b><span>compre agora</span></div>';if(!tick.open){tick.open=1;renderShop()}return}
+  tick.open=0;
+  const s=Math.floor(d/1000);
+  $('liveTag').textContent='Abre '+new Date(store.cfg.date).toLocaleString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  $('clock').innerHTML=[[Math.floor(s/86400),'dias'],[Math.floor(s%86400/3600),'horas'],[Math.floor(s%3600/60),'min'],[s%60,'seg']].map(([n,l])=>`<div><b>${pad(n)}</b><span>${l}</span></div>`).join('');
+}
+
+const count=()=>cart.reduce((a,i)=>a+i.qty,0);
+function lineInfo(i){const p=prod(i.id);return p?{name:p.name,price:p.price_cents,p}:null}
+const sub=()=>cart.reduce((a,i)=>a+i.qty*(lineInfo(i)?.price||0),0);
+function openCart(v){$('drawer').classList.toggle('open',v);$('shade').classList.toggle('open',v);if(v){if(stage==='done')stage='cart';renderCart();$('closeCart').focus()}}
+
+function renderCart(){
+  if(store)cart=cart.filter(i=>lineInfo(i));
+  $('cartBtn').textContent=`Carrinho (${count()})`;
+  const b=$('cartBody');
+  if(stage==='done'&&lastOrder){
+    const o=lastOrder,wa=(o.whatsapp||'').replace(/\D/g,'');
+    const waLink=wa?`<a class="btn ghost" href="https://wa.me/55${wa}?text=${encodeURIComponent('Oi! Meu pedido é '+o.code)}" target="_blank" rel="noopener">Falar no WhatsApp</a>`:'';
+    b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">${esc(o.code)}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
+    ${o.pay==='PIX'&&o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button id="copyPix">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp com o código do pedido para combinar o pagamento.</div>'}
+    ${waLink}<div class="small">Guarde o código. Seu pedido fica como “Aguardando pagamento” até a loja confirmar.</div></div>
+    <button class="ghost" id="keepShop">Continuar na loja</button>`;
+    return;
+  }
+  if(!cart.length){b.innerHTML='<p>Seu carrinho está vazio.</p><button class="ghost" id="keepShop">Ver as peças</button>';return}
+  const ship=store?.cfg.ship_cents||0;
+  const t=`<div class="tot"><div><span>Subtotal</span><span>${brl(sub())}</span></div><div><span>Frete</span><span>${brl(ship)}</span></div><div class="big"><span>Total</span><span>${brl(sub()+ship)}</span></div></div>`;
+  if(stage==='cart'){
+    b.innerHTML=cart.map((i,ix)=>{const L=lineInfo(i);return `<div class="line"><div class="th">${art(L.p.type,L.p.color)}</div><div><b>${esc(L.name)}</b><div class="small">Tam. ${esc(sizeName(i.size))} · ${brl(L.price)}</div></div>
+    <div class="qty"><button data-dec="${ix}" aria-label="Menos">−</button><span>${i.qty}</span><button data-inc="${ix}" aria-label="Mais">+</button></div></div>`}).join('')+t+`<button id="toCheckout" ${isOpen()?'':'disabled'}>Finalizar pedido</button>`;
+    return;
+  }
+  const keep=id=>$(id)?.value||'';
+  const prev={n:keep('fName'),w:keep('fWa'),e:keep('fEmail'),c:keep('fCep'),a:keep('fAddr')};
+  b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
+   <label>Nome completo<input id="fName" required autocomplete="name" maxlength="120"></label>
+   <label>WhatsApp<input id="fWa" required inputmode="tel" autocomplete="tel" placeholder="(11) 90000-0000" maxlength="30"></label>
+   <label>E-mail<input id="fEmail" type="email" autocomplete="email" maxlength="120"></label>
+   <label>CEP<input id="fCep" required inputmode="numeric" autocomplete="postal-code" maxlength="9" placeholder="00000-000"></label>
+   <label>Endereço completo<input id="fAddr" required autocomplete="street-address" placeholder="Rua, número, complemento, cidade/UF" maxlength="300"></label>
+   <div><div style="font-size:14px;font-weight:500;margin-bottom:6px">Pagamento</div><div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label><label><input type="radio" name="pay" value="WhatsApp"> Combinar no WhatsApp</label></div></div>
+   <div class="err" id="formErr" role="alert"></div>
+   <button type="submit" id="submitBtn">Confirmar pedido</button><button type="button" class="ghost" id="backCart">Voltar ao carrinho</button></form>`;
+  $('fName').value=prev.n;$('fWa').value=prev.w;$('fEmail').value=prev.e;$('fCep').value=prev.c;$('fAddr').value=prev.a;
+}
+
+async function placeOrder(e){
+  e.preventDefault();if(sending)return;
+  const v={name:$('fName').value.trim(),whatsapp:$('fWa').value.trim(),email:$('fEmail').value.trim(),cep:$('fCep').value.trim(),address:$('fAddr').value.trim()};
+  if(!v.name||!v.whatsapp||!v.cep||!v.address){$('formErr').textContent='Preencha nome, WhatsApp, CEP e endereço.';return}
+  sending=true;$('submitBtn').disabled=true;$('submitBtn').textContent='Enviando…';$('formErr').textContent='';
+  try{
+    lastOrder=await api('/api/orders',{method:'POST',body:{...v,pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
+    cart=[];saveCart();stage='done';renderCart();load();
+  }catch(err){
+    $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
+    if(err.status===409)load();
+  }finally{sending=false}
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.size){pick[t.dataset.p]=t.dataset.size;renderShop();return}
+  if(t.dataset.add){const p=prod(+t.dataset.add);let s=pick[p.id];if(!s&&p.stock.length===1)s=p.stock[0].size;if(!s){toast('Escolha um tamanho');return}
+    const have=cart.find(i=>i.id===p.id&&i.size===s);if((have?.qty||0)>=stockOf(p,s)){toast('Sem mais estoque nesse tamanho');return}
+    have?have.qty++:cart.push({id:p.id,size:s,qty:1});saveCart();stage='cart';renderCart();toast(`${p.name} (${sizeName(s)}) no carrinho`);return}
+  if(t.dataset.inc){const i=cart[t.dataset.inc];if(i.qty<stockOf(prod(i.id),i.size))i.qty++;else toast('Limite do estoque');saveCart();renderCart();return}
+  if(t.dataset.dec){const ix=+t.dataset.dec;if(!--cart[ix].qty)cart.splice(ix,1);saveCart();renderCart();return}
+  switch(t.id){
+    case 'cartBtn':openCart(true);break;
+    case 'closeCart':openCart(false);break;
+    case 'keepShop':stage='cart';openCart(false);break;
+    case 'toCheckout':stage='form';renderCart();$('fName').focus();break;
+    case 'backCart':stage='cart';renderCart();break;
+    case 'copyPix':navigator.clipboard.writeText($('pixKey').value).then(()=>toast('Chave PIX copiada'),()=>{$('pixKey').select();toast('Selecionada: copie com Ctrl+C')});break;
+  }
+});
+$('shade').addEventListener('click',()=>openCart(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')openCart(false)});
+document.addEventListener('submit',e=>{if(e.target.id==='checkout')placeOrder(e)});
+
+renderCart();load();setInterval(tick,1000);setInterval(()=>{if(stage!=='form')load()},20000);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "loja-drop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Loja de drop com sistema próprio de pedidos, sem integrações e sem dependências.",
+  "main": "server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node --disable-warning=ExperimentalWarning server.js" }
+}
