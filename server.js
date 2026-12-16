@@ -278,7 +278,8 @@ const routes = {
       db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(code, Date.now(), me.name, me.whatsapp, me.email, '', PICKUP, pay, 0, total, STATUS[0], me.id);
       for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
-      return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup };
+      // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
+      return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
   },
 

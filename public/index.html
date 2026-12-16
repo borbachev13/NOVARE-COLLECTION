@@ -351,9 +351,11 @@ $('logoutBtn').addEventListener('click',async()=>{await api('/api/conta/sair',{m
 const waNum=w=>w.length<=11?'55'+w:w;
 // Mensagem com o pedido completo, para o cliente mandar à loja pelo WhatsApp.
 function orderMsg(o){
-  return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${num(o.code)}`,o.customer?`*Nome:* ${o.customer}`:'','',
-    '*Itens:*',...(o.lines||[]).map(l=>`• ${l.qty}x ${l.name}${l.size?` (${l.size})`:''} · ${brl(l.qty*l.price)}`),'',
-    `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,'*Retirada:* no local da loja'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
+  const items=(o.items||[]).map(l=>`• ${l.qty}x ${l.sku||l.name}${!['U','Único'].includes(l.size)?` (${sizeName(l.size)})`:''} · ${brl(l.qty*l.price_cents)}`);
+  const pickup=(o.pickup||'').trim().replace(/\s*\n\s*/g,' – ')||'no local da loja';
+  return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${o.code}`,o.customer?`*Nome:* ${o.customer}`:'','',
+    '*Itens:*',...items,'',
+    `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,`*Retirada:* ${pickup}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
 }
 const count=()=>cart.reduce((a,i)=>a+i.qty,0);
 const sub=()=>cart.reduce((a,i)=>a+i.qty*(prod(i.id)?.price_cents||0),0);
@@ -396,10 +398,8 @@ async function placeOrder(e){
   e.preventDefault();if(sending)return;
   sending=true;$('submitBtn').disabled=true;$('submitBtn').textContent='Enviando…';$('formErr').textContent='';
   try{
-    // Guarda os itens antes de limpar o carrinho, para montar a mensagem do pedido.
-    const lines=cart.map(i=>{const p=prod(i.id);return {name:p.name,size:p.stock.length>1?sizeName(i.size):'',qty:i.qty,price:p.price_cents}});
     lastOrder=await api('/api/orders',{method:'POST',body:{pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
-    lastOrder.lines=lines;lastOrder.customer=store.me?.name||'';
+    lastOrder.customer=store.me?.name||'';
     cart=[];saveCart();stage='done';renderCart();load();
   }catch(err){
     $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
