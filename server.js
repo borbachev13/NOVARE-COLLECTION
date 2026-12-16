@@ -8,7 +8,11 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = +process.env.PORT || 3000;
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+// No Railway, o volume anexado ao serviço é usado automaticamente, seja qual for o caminho dele.
+const RAILWAY_VOLUME = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
+const ON_RAILWAY = !!(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_ENVIRONMENT_NAME);
+const DATA_DIR = RAILWAY_VOLUME || process.env.DATA_DIR || path.join(__dirname, 'data');
+const STORAGE_OK = !ON_RAILWAY || !!RAILWAY_VOLUME;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
@@ -181,7 +185,7 @@ const routes = {
   },
   'POST /api/logout': (req, res) => { res.setHeader('Set-Cookie', 'adm=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return { ok: true }; },
 
-  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS }),
+  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
 
   'PATCH /api/admin/orders': async req => {
     const b = await readJson(req);
@@ -282,4 +286,8 @@ http.createServer(async (req, res) => {
     console.error(e);
     send(res, 500, { error: 'Erro interno' });
   }
-}).listen(PORT, () => console.log(`Loja no ar: http://localhost:${PORT}  ·  painel: http://localhost:${PORT}/painel`));
+}).listen(PORT, () => {
+  console.log(`Loja no ar: http://localhost:${PORT}  ·  painel: http://localhost:${PORT}/painel`);
+  console.log(`Banco de dados em: ${path.join(DATA_DIR, 'loja.db')}`);
+  if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
+});

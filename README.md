@@ -36,7 +36,7 @@ docker run -d -p 3000:3000 -v loja-dados:/data -e ADMIN_PASSWORD='sua-senha' -e 
 ```
 
 O volume `/data` guarda o banco. **Sem volume persistente você perde os pedidos a
-cada deploy.** No Railway ou no Render, crie um disco montado em `/data`.
+cada deploy.** No Railway, anexe um volume ao serviço: o servidor usa o volume sozinho, seja qual for o caminho dele, e o painel mostra um alerta vermelho se estiver sem volume. No Render, crie um disco montado em `/data`.
 
 **Numa VPS sem Docker**: instale o Node 22, rode `npm start` com `pm2` ou `systemd`
 e coloque um Nginx ou Caddy na frente para ter HTTPS.

@@ -26,6 +26,7 @@
 <main id="app" hidden>
   <section class="band"><div class="wrap">
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="title">Painel da loja</h1><button class="ghost" id="reload">Atualizar</button></div>
+    <div id="storageWarn" role="alert" hidden style="background:var(--red);color:#fff;border-radius:14px;padding:14px 18px;margin-top:16px;font-weight:500"><b>Atenção: o site está sem volume no Railway.</b> Tudo o que for salvo aqui (pedidos, produtos e configurações) será apagado no próximo deploy. No Railway, clique com o botão direito no serviço, escolha “Attach Volume” e crie o volume. Este aviso some quando o volume estiver ligado.</div>
     <div class="kpis" id="kpis"></div>
     <div class="tabs" role="tablist">
       <button id="tPed" class="on">Pedidos</button>
@@ -82,6 +83,7 @@ async function load(){
 }
 
 function render(){
+  $('storageWarn').hidden=S.storage?.ok!==false;
   const valid=S.orders.filter(o=>o.status!=='Cancelado'),waiting=valid.filter(o=>o.status==='Aguardando pagamento');
   const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
   $('kpis').innerHTML=[[brl(sum(valid)-sum(waiting)),'Faturamento confirmado'],[brl(sum(waiting)),'Aguardando pagamento'],[valid.length,'Pedidos ativos'],
