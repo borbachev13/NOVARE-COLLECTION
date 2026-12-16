@@ -31,6 +31,7 @@
     <div class="tabs" role="tablist">
       <button id="tPed" class="on">Pedidos</button>
       <button id="tProd">Produtos</button>
+      <button id="tCat">Categorias</button>
       <button id="tCfg">Configurações</button>
     </div>
 
@@ -46,6 +47,15 @@
     <div id="pProd" hidden>
       <div class="bar" style="justify-content:space-between"><p class="note" style="margin:0;flex:1 1 280px">Para tirar uma bolsa da loja sem apagar, clique em “Editar” e desmarque “Mostrar na loja”. “Excluir” apaga de vez; os pedidos antigos continuam aqui.</p><a class="btn" href="/painel/produto">Adicionar produto</a></div>
       <div id="prods"></div>
+    </div>
+
+    <div id="pCat" hidden>
+      <form class="catnew" id="catForm">
+        <label>Nova categoria<input id="catName" maxlength="40" placeholder="Ex.: Bolsas de ombro" required></label>
+        <button type="submit">Criar categoria</button>
+      </form>
+      <p class="note">Na loja aparecem só as categorias que têm bolsas. Remover uma categoria não apaga as bolsas: elas ficam sem categoria.</p>
+      <div id="cats"></div>
     </div>
 
     <div id="pCfg" hidden>
@@ -91,7 +101,7 @@ function render(){
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
-  renderOrders();renderProds();renderCfg();
+  renderOrders();renderProds();renderCats();renderCfg();
 }
 
 function renderOrders(){
@@ -113,14 +123,23 @@ function renderProds(){
    const margin=p.cost_cents?` · custo ${brl(p.cost_cents)} · lucro ${brl(p.price_cents-p.cost_cents)} (${p.price_cents?Math.round((p.price_cents-p.cost_cents)/p.price_cents*100):0}%)`:' · sem custo cadastrado';
    return `<div class="prow">
    <div class="th">${cover(p,'ph')}</div>
-   <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')} · ${brl(p.price_cents)}${margin}</div>
+   <div><b>${esc(p.name)}</b>${p.active?'':' <span class="pill">oculta</span>'}<div class="small">${esc(S.categories.find(c=>c.id===p.category_id)?.name||'Sem categoria')} · ${brl(p.price_cents)}${margin}</div>
    <div class="small">${st} · ${media} · ${p.stock.map(s=>`${esc(sizeName(s.size))}: ${s.unlimited?'ilimitado':s.qty}`).join(' · ')}</div></div>
    <div class="acts"><a class="btn" href="/painel/produto?id=${p.id}">Editar</a><button class="ghost danger" data-del="${ix}">Excluir</button></div></div>`}).join('')
    :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
 }
+function renderCats(){
+  $('cats').innerHTML=S.categories.length?S.categories.map(c=>{const n=S.products.filter(p=>p.category_id===c.id).length;return `<form class="crow" data-cat="${c.id}">
+    <label>Nome<input name="cname" value="${esc(c.name)}" maxlength="40" required></label>
+    <button type="submit" class="ghost">Renomear</button>
+    <button type="button" class="ghost danger" data-delcat="${c.id}">Remover</button>
+    <span class="small" style="grid-column:1/-1">${n} ${n===1?'bolsa':'bolsas'}</span></form>`}).join('')
+    :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
+}
 function renderCfg(){const c=S.cfg;$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-function setTab(t){tab=t;for(const x of['Ped','Prod','Cfg']){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
-  history.replaceState(null,'',t==='Prod'?'#produtos':t==='Cfg'?'#configuracoes':location.pathname)}
+const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cfg:'#configuracoes'};
+function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
+  history.replaceState(null,'',TABS[t]||location.pathname)}
 
 document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target;
@@ -129,6 +148,14 @@ document.addEventListener('submit',async e=>{
       $('loginErr').textContent='';
       try{await api('/api/login',{method:'POST',body:{password:$('pw').value}});$('pw').value='';load()}catch(err){$('loginErr').textContent=err.message}
       return;
+    }
+    if(f.id==='catForm'){
+      await api('/api/admin/categories',{method:'POST',body:{name:$('catName').value}});
+      toast('Categoria criada');$('catName').value='';load();return;
+    }
+    if(f.dataset.cat){
+      await api('/api/admin/categories',{method:'PATCH',body:{id:+f.dataset.cat,name:f.elements.cname.value}});
+      toast('Categoria renomeada');load();return;
     }
     if(f.id==='cfgForm'){
       const d=$('cDate').value;
@@ -146,7 +173,14 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.id==='tPed'||t.id==='tProd'||t.id==='tCfg')setTab(t.id.slice(1));
+  if(/^t(Ped|Prod|Cat|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(t.dataset.delcat){
+    const c=S.categories.find(x=>x.id===+t.dataset.delcat),n=S.products.filter(p=>p.category_id===c.id).length;
+    if(!confirm(`Remover a categoria “${c.name}”?${n?` As ${n} bolsas dela ficam sem categoria (não são apagadas).`:''}`))return;
+    try{await api('/api/admin/categories',{method:'DELETE',body:{id:c.id}});toast('Categoria removida');load()}
+    catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
   if(t.id==='reload')load();
   if(t.id==='logout'){await api('/api/logout',{method:'POST'}).catch(()=>{});S=null;showLogin(true)}
   if(t.dataset.del!==undefined){
@@ -159,7 +193,7 @@ document.addEventListener('click',async e=>{
 $('q').addEventListener('input',()=>S&&renderOrders());
 $('fStatus').addEventListener('change',()=>S&&renderOrders());
 setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
-if(location.hash==='#produtos')setTab('Prod');else if(location.hash==='#configuracoes')setTab('Cfg');
+{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);if(t)setTab(t)}
 load();
 }
 </script>

@@ -18,7 +18,6 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const PUBLIC = path.join(__dirname, 'public');
 const STATUS = ['Aguardando pagamento', 'Pago', 'Enviado', 'Entregue', 'Cancelado'];
-const TYPES = ['tote', 'ombro', 'transversal', 'mochila', 'clutch', 'pochete'];
 // Fotos ficam em /img/..., vídeos em /vid/... (os dois na pasta uploads do volume).
 const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
 const MAX_PHOTOS = 8, MAX_VIDEOS = 2;
@@ -43,6 +42,8 @@ CREATE TABLE IF NOT EXISTS stock(
   product_id INTEGER NOT NULL REFERENCES products(id), size TEXT NOT NULL,
   qty INTEGER NOT NULL DEFAULT 0, sold INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(product_id, size));
+CREATE TABLE IF NOT EXISTS categories(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, position INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(
   code TEXT PRIMARY KEY, created_at INTEGER NOT NULL, name TEXT NOT NULL, whatsapp TEXT NOT NULL,
   email TEXT, cep TEXT NOT NULL, address TEXT NOT NULL, pay TEXT NOT NULL,
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   for (const [col, def] of [['description', "TEXT NOT NULL DEFAULT ''"], ['material', "TEXT NOT NULL DEFAULT ''"], ['dimensions', "TEXT NOT NULL DEFAULT ''"], ['images', "TEXT NOT NULL DEFAULT '[]'"]])
     if (!have.includes(col)) db.exec(`ALTER TABLE products ADD COLUMN ${col} ${def}`);
   if (!have.includes('cost_cents')) db.exec('ALTER TABLE products ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
+  if (!have.includes('category_id')) db.exec('ALTER TABLE products ADD COLUMN category_id INTEGER');
   // Estoque ilimitado por variação.
   if (!db.prepare('PRAGMA table_info(stock)').all().some(c => c.name === 'unlimited')) db.exec('ALTER TABLE stock ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0');
   // Custo de cada item no momento da venda, para calcular o lucro.
@@ -90,7 +92,7 @@ function getProducts(all) {
   const ps = db.prepare(`SELECT * FROM products ${all ? '' : 'WHERE active=1'} ORDER BY position, id`).all();
   const st = db.prepare('SELECT * FROM stock WHERE product_id=? ORDER BY rowid');
   return ps.map(p => ({
-    id: p.id, name: p.name, type: p.type, color: p.color, price_cents: p.price_cents, active: !!p.active,
+    id: p.id, name: p.name, category_id: p.category_id ?? null, price_cents: p.price_cents, active: !!p.active,
     description: p.description, images: parseImgs(p.images),
     ...(all ? { cost_cents: p.cost_cents } : {}), // o custo só vai para o painel, nunca para a loja
     stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited })),
@@ -101,6 +103,7 @@ function getOrders() {
   const it = db.prepare('SELECT product_id,name,size,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
   return os.map(o => ({ ...o, items: it.all(o.code) }));
 }
+const getCategories = () => db.prepare('SELECT id,name FROM categories ORDER BY position, id').all();
 const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
 
 // Apaga fotos que nenhum produto usa mais (com mais de 1 hora, para não pegar envios em andamento).
@@ -174,7 +177,7 @@ function changeStock(code, dir) { // dir -1 devolve, +1 retira
 const routes = {
   'GET /api/store': () => {
     const c = getCfg();
-    return { cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) }, products: getProducts(false) };
+    return { cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, open: dropOpen(c) }, categories: getCategories(), products: getProducts(false) };
   },
 
   'POST /api/orders': async req => {
@@ -219,7 +222,7 @@ const routes = {
   },
   'POST /api/logout': (req, res) => { res.setHeader('Set-Cookie', 'adm=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return { ok: true }; },
 
-  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, types: TYPES, storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
+  'GET /api/admin': () => ({ cfg: getCfg(), products: getProducts(true), orders: getOrders(), status: STATUS, categories: getCategories(), storage: { ok: STORAGE_OK, dir: DATA_DIR } }),
 
   'PATCH /api/admin/orders': async req => {
     const b = await readJson(req);
@@ -253,8 +256,9 @@ const routes = {
 
   'PUT /api/admin/products': async req => {
     const b = await readJson(req);
-    const name = str(b.name, 80), type = TYPES.includes(b.type) ? b.type : 'tote';
-    const color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#888888';
+    const name = str(b.name, 80);
+    const category = b.category_id ? Math.floor(+b.category_id) : null;
+    if (category && !db.prepare('SELECT 1 FROM categories WHERE id=?').get(category)) bad('Essa categoria não existe mais. Recarregue a página.');
     const price = Math.round(+b.price_cents); if (!(price >= 0)) bad('Preço inválido');
     const cost = Math.max(0, Math.round(+b.cost_cents || 0));
     const description = str(b.description, 4000, false);
@@ -269,12 +273,12 @@ const routes = {
       let id = +b.id;
       if (id) {
         if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
-        db.prepare('UPDATE products SET name=?,type=?,color=?,price_cents=?,cost_cents=?,active=?,description=?,images=? WHERE id=?')
-          .run(name, type, color, price, cost, b.active === false ? 0 : 1, description, images, id);
+        db.prepare('UPDATE products SET name=?,category_id=?,price_cents=?,cost_cents=?,active=?,description=?,images=? WHERE id=?')
+          .run(name, category, price, cost, b.active === false ? 0 : 1, description, images, id);
       } else {
         const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM products').get().p;
-        id = Number(db.prepare('INSERT INTO products(name,type,color,price_cents,cost_cents,position,active,description,images) VALUES(?,?,?,?,?,?,?,?,?)')
-          .run(name, type, color, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
+        id = Number(db.prepare("INSERT INTO products(name,type,color,category_id,price_cents,cost_cents,position,active,description,images) VALUES(?,'tote','#888888',?,?,?,?,?,?,?)")
+          .run(name, category, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
       }
       const keep = variants.map(v => v.size);
       for (const s of db.prepare('SELECT size FROM stock WHERE product_id=?').all(id))
@@ -285,6 +289,34 @@ const routes = {
     });
     cleanUploads();
     return out;
+  },
+
+  // Categorias: você cria, renomeia e remove. Remover uma categoria deixa as bolsas dela sem categoria.
+  'POST /api/admin/categories': async req => {
+    const name = str((await readJson(req)).name, 40);
+    return tx(() => {
+      if (db.prepare('SELECT 1 FROM categories WHERE name=?').get(name)) bad('Já existe uma categoria com esse nome');
+      const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM categories').get().p;
+      return { id: Number(db.prepare('INSERT INTO categories(name,position) VALUES(?,?)').run(name, pos).lastInsertRowid), name };
+    });
+  },
+  'PATCH /api/admin/categories': async req => {
+    const b = await readJson(req), id = Math.floor(+b.id), name = str(b.name, 40);
+    return tx(() => {
+      if (!db.prepare('SELECT 1 FROM categories WHERE id=?').get(id)) throw new HttpError(404, 'Categoria não encontrada');
+      if (db.prepare('SELECT 1 FROM categories WHERE name=? AND id<>?').get(name, id)) bad('Já existe uma categoria com esse nome');
+      db.prepare('UPDATE categories SET name=? WHERE id=?').run(name, id);
+      return { ok: true };
+    });
+  },
+  'DELETE /api/admin/categories': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    return tx(() => {
+      if (!db.prepare('SELECT 1 FROM categories WHERE id=?').get(id)) throw new HttpError(404, 'Categoria não encontrada');
+      db.prepare('UPDATE products SET category_id=NULL WHERE category_id=?').run(id);
+      db.prepare('DELETE FROM categories WHERE id=?').run(id);
+      return { ok: true };
+    });
   },
 
   'DELETE /api/admin/products': async req => {

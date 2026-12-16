@@ -37,9 +37,16 @@
       <h2>Informações</h2>
       <div class="cfg">
         <label>Nome da bolsa *<input id="name" required maxlength="80" placeholder="Ex.: Bolsa Tote Couro"></label>
-        <label>Modelo<select id="type"></select></label>
-        <label>Cor do desenho (quando não há foto)<input id="color" type="color" value="#888888"></label>
+        <div class="catpick">
+          <label>Categoria<select id="cat"></select></label>
+          <button type="button" class="ghost" id="newCatBtn">Nova categoria</button>
+        </div>
       </div>
+      <div class="catnew" id="newCat" hidden>
+        <label>Nome da nova categoria<input id="newCatName" maxlength="40" placeholder="Ex.: Bolsas de ombro"></label>
+        <button type="button" id="newCatSave">Criar</button><button type="button" class="ghost" id="newCatCancel">Cancelar</button>
+      </div>
+      <p class="note">Para renomear ou remover categorias, use a aba Categorias do painel.</p>
       <label style="margin-top:14px">Descrição<textarea id="description" rows="6" maxlength="4000" placeholder="Conte os detalhes: material, medidas, bolsos, fecho, alça, o que cabe dentro, cuidados…"></textarea></label>
       <div class="small" id="descCount" style="text-align:right"></div>
     </section>
@@ -81,7 +88,8 @@
 {
 const MAX_PH=8,MAX_VID=2,VID_MB=60;
 const id=+new URLSearchParams(location.search).get('id')||0;
-let P={id:0,name:'',type:'tote',color:'#888888',price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:false}]};
+let cats=[];
+let P={id:0,name:'',category_id:null,price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:false}]};
 let ups=[],dirty=false,saving=false; // ups: envios em andamento {kind,pct}
 const nPh=()=>P.images.filter(safeImg).length, nVid=()=>P.images.filter(safeVid).length;
 const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
@@ -89,17 +97,27 @@ const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
 async function load(){
   try{
     const d=await api('/api/admin');
-    $('type').innerHTML=d.types.map(t=>`<option value="${t}">${esc(TYPE_NAMES[t]||t)}</option>`).join('');
+    cats=d.categories;
     if(id){const p=d.products.find(x=>x.id===id);if(!p){$('loading').textContent='Produto não encontrado. Ele pode ter sido excluído.';return}
-      P=JSON.parse(JSON.stringify(p));if(!d.types.includes(P.type))P.type='tote'}
+      P=JSON.parse(JSON.stringify(p))}
     $('title').textContent=id?'Editar produto':'Novo produto';document.title=(id?P.name:'Novo produto')+' · Painel';
     fill();$('loading').hidden=true;$('f').hidden=false;if(!id)$('name').focus();
   }catch(e){if(e.status===401)location.href='/painel';else $('loading').textContent='Não foi possível carregar: '+e.message}
 }
 function fill(){
-  $('name').value=P.name;$('type').value=P.type;$('color').value=P.color;$('description').value=P.description;$('active').checked=P.active;
+  renderCats();$('name').value=P.name;$('description').value=P.description;$('active').checked=P.active;
   $('price').value=P.price_cents?(P.price_cents/100).toFixed(2):'';$('cost').value=P.cost_cents?(P.cost_cents/100).toFixed(2):'';
   renderMedia();renderVars();countDesc();renderProfit();
+}
+function renderCats(){
+  $('cat').innerHTML='<option value="">Sem categoria</option>'+cats.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('cat').value=P.category_id&&cats.some(c=>c.id===P.category_id)?String(P.category_id):'';
+}
+function showNewCat(v){$('newCat').hidden=!v;$('newCatBtn').hidden=v;if(v)$('newCatName').focus();else $('newCatName').value=''}
+async function createCat(){
+  const name=$('newCatName').value.trim();if(!name){$('newCatName').focus();return}
+  try{const c=await api('/api/admin/categories',{method:'POST',body:{name}});cats.push(c);P.category_id=c.id;dirty=true;renderCats();showNewCat(false);toast(`Categoria “${c.name}” criada`)}
+  catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
 }
 function countDesc(){$('descCount').textContent=`${$('description').value.length} / 4000`}
 function renderProfit(){
@@ -121,7 +139,7 @@ function tileHtml(u,i){
 function renderMedia(){
   $('imgs').innerHTML=P.images.map(tileHtml).join('')
     +ups.map(u=>`<figure class="tile up"><span class="small">Enviando ${u.kind}… ${u.pct}%</span><div class="meter" style="width:80%"><i style="width:${u.pct}%"></i></div></figure>`).join('')
-    +(!P.images.length&&!ups.length?`<figure class="tile empty">${art($('type').value||P.type,$('color').value||P.color)}<span class="small">Sem fotos: a loja mostra este desenho</span></figure>`:'');
+    +(!P.images.length&&!ups.length?`<figure class="tile empty">${art()}<span class="small">Sem fotos: a loja mostra este desenho</span></figure>`:'');
   const upPh=ups.filter(u=>u.kind==='foto').length,upV=ups.filter(u=>u.kind==='vídeo').length;
   $('lblPh').hidden=nPh()+upPh>=MAX_PH;$('lblVid').hidden=nVid()+upV>=MAX_VID;
 }
@@ -217,7 +235,7 @@ function renderVars(){
 }
 
 function collect(){
-  P.name=$('name').value.trim();P.type=$('type').value;P.color=$('color').value;
+  P.name=$('name').value.trim();P.category_id=+$('cat').value||null;
   P.price_cents=cents($('price').value);P.cost_cents=cents($('cost').value);
   P.description=$('description').value.trim();P.active=$('active').checked;
 }
@@ -244,6 +262,9 @@ document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
   if(t.dataset.rm!==undefined){P.images.splice(+t.dataset.rm,1);dirty=true;renderMedia();return}
   if(t.dataset.vr!==undefined){P.stock.splice(+t.dataset.vr,1);dirty=true;renderVars();return}
+  if(t.id==='newCatBtn'){showNewCat(true);return}
+  if(t.id==='newCatCancel'){showNewCat(false);return}
+  if(t.id==='newCatSave'){createCat();return}
   if(t.id==='addVar'){P.stock.push({size:'',qty:0,unlimited:false});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
 });
 document.addEventListener('input',e=>{
@@ -252,12 +273,10 @@ document.addEventListener('input',e=>{
   if(t.dataset.vq!==undefined)P.stock[+t.dataset.vq].qty=+t.value||0;
   if(t.id==='description')countDesc();
   if(t.id==='price'||t.id==='cost')renderProfit();
-  if(t.id==='color'&&!P.images.length)renderMedia();
 });
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.vu!==undefined){P.stock[+t.dataset.vu].unlimited=t.checked;dirty=true;renderVars();if(!t.checked)$('vars').querySelector(`[data-vq="${t.dataset.vu}"]`).focus()}
-  if(t.id==='type'&&!P.images.length)renderMedia();
 });
 $('filePh').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
 $('fileVid').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
@@ -265,6 +284,7 @@ const dz=$('drop');
 ['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('over')}));
 dz.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
+$('newCatName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createCat()}if(e.key==='Escape')showNewCat(false)});
 window.addEventListener('beforeunload',e=>{if((dirty||ups.length)&&!saving){e.preventDefault();e.returnValue=''}});
 load();
 }

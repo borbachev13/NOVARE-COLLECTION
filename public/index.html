@@ -38,6 +38,7 @@
   <section class="band"><div class="wrap">
     <h2 style="font-size:clamp(34px,5vw,52px)">As bolsas</h2>
     <p class="small" id="shopNote">Carregando o estoque…</p>
+    <nav class="chips" id="chips" aria-label="Categorias" hidden></nav>
     <div class="grid" id="grid"></div>
   </div></section>
   <section class="band" style="background:var(--soft)"><div class="wrap">
@@ -79,6 +80,8 @@ const prod=id=>store?.products.find(p=>p.id===id);
 const stockOf=(p,s)=>Math.min(20,varLeft(p,s)); // no máximo 20 por pedido
 const isOpen=()=>store&&(!store.cfg.date||new Date(store.cfg.date)<=new Date());
 const routeId=()=>{const m=/^#produto-(\d+)$/.exec(location.hash);return m?+m[1]:0};
+const routeCat=()=>{const m=/^#categoria-(\d+)$/.exec(location.hash);return m?+m[1]:0};
+const catOf=p=>store?.categories.find(c=>c.id===p.category_id);
 
 async function load(){
   try{store=await api('/api/store');renderBrand();renderShop();renderCart();tick();if(routeId()&&JSON.stringify(prod(routeId()))!==lastJ)renderProduct(false)}
@@ -97,9 +100,15 @@ function meter(p){if(unlimited(p))return '';const l=left(p),tot=l+p.stock.reduce
 
 function renderShop(){
   const open=isOpen();
-  $('grid').innerHTML=store.products.length?store.products.map(p=>{const l=left(p);
+  // Só aparecem as categorias que têm bolsas na loja.
+  const cats=store.categories.filter(c=>store.products.some(p=>p.category_id===c.id));
+  let cur=routeCat();if(cur&&!cats.some(c=>c.id===cur))cur=0;
+  $('chips').hidden=!cats.length;
+  $('chips').innerHTML=`<a href="#" class="${cur?'':'on'}">Todas</a>`+cats.map(c=>`<a href="#categoria-${c.id}" class="${cur===c.id?'on':''}">${esc(c.name)}</a>`).join('');
+  const list=cur?store.products.filter(p=>p.category_id===cur):store.products;
+  $('grid').innerHTML=list.length?list.map(p=>{const l=left(p);
     return `<a class="card" href="#produto-${p.id}"><div class="pic">${cover(p,'ph')}${l?'':'<span class="tag out">Esgotado</span>'}${l&&l<=10?`<span class="tag">Últimas ${l}</span>`:''}</div>
-    <div class="body"><h3>${esc(p.name)}</h3><div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')}</div><div class="price">${brl(p.price_cents)}</div>${meter(p)}
+    <div class="body"><h3>${esc(p.name)}</h3>${catOf(p)?`<div class="small">${esc(catOf(p).name)}</div>`:''}<div class="price">${brl(p.price_cents)}</div>${meter(p)}
     <span class="btn">${!l?'Esgotado':'Ver a bolsa'}</span></div></a>`}).join('')
     :'<p>As bolsas do próximo drop aparecem aqui em breve.</p>';
   $('shopNote').textContent=open?'Drop aberto. O estoque é atualizado ao vivo.':'A compra libera quando o relógio zerar. Já dá pra ver as bolsas.';
@@ -118,9 +127,9 @@ function renderProduct(resetImg=true){
   const slide=(u,i)=>safeVid(u)?`<video src="${u}" controls playsinline preload="metadata" aria-label="${esc(p.name)}, vídeo"></video>`:`<img src="${u}" alt="${esc(p.name)}, foto ${i+1}" ${i?'loading="lazy"':''}>`;
   const thumb=(u,i)=>`<button data-img="${i}" class="${i===curImg?'on':''}" aria-label="${safeVid(u)?'Vídeo':'Foto '+(i+1)}">${safeVid(u)?`<video src="${u}#t=0.5" muted playsinline preload="metadata"></video><span class="vtag">Vídeo</span>`:`<img src="${u}" alt="">`}</button>`;
   const gallery=media.length?`<div class="gal" id="gal">${media.map(slide).join('')}</div>${media.length>1?`<div class="thumbs">${media.map(thumb).join('')}</div>`:''}`
-    :`<div class="gal noimg">${art(p.type,p.color)}</div>`;
+    :`<div class="gal noimg">${art()}</div>`;
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
-   <div class="pd-info"><div><h1>${esc(p.name)}</h1><div class="small">${esc(TYPE_NAMES[p.type]||'Bolsa')}</div></div><div class="price" style="font-size:26px">${brl(p.price_cents)}</div>
+   <div class="pd-info"><div><h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="#categoria-${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div><div class="price" style="font-size:26px">${brl(p.price_cents)}</div>
    ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.unlimited||s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${!s.unlimited&&s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
    ${meter(p)}
    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?'Adicionar ao carrinho':'Abre no drop'}</button>
@@ -134,7 +143,8 @@ function route(){
   const id=routeId();
   $('vList').hidden=!!id;$('vProd').hidden=!id;
   if(id){if(store)renderProduct();window.scrollTo(0,0)}
-  else if(store){document.title=`${store.cfg.name} · ${store.cfg.drop}`}
+  else if(store){document.title=`${store.cfg.name} · ${store.cfg.drop}`;renderShop()}
+  if(!id&&routeCat())$('chips').scrollIntoView({block:'start'});
 }
 
 function tick(){

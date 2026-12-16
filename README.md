@@ -7,11 +7,11 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   bolsa (`/#produto-ID`) com fotos, vídeos, descrição e variações, carrinho e
   checkout. O pedido gera um código e mostra a chave PIX ou o WhatsApp da loja. Não há frete
   no checkout.
-- **Painel** (`/painel`): pedidos com busca, filtro e troca de status, produtos, configurações e
+- **Painel** (`/painel`): pedidos com busca, filtro e troca de status, produtos, categorias
+  (você cria, renomeia e remove; a loja ganha filtros por categoria), configurações e
   exportação em CSV. É protegido por senha.
 - **Cadastro de produto** (`/painel/produto`): fotos (até 8, reduzidas no navegador antes do
-  envio) e vídeos (até 2, de até 60 MB) com ordem definida arrastando, descrição, modelo da
-  bolsa, preço de venda e de custo (com lucro e margem; o custo nunca vai para a loja) e
+  envio) e vídeos (até 2, de até 60 MB) com ordem definida arrastando, descrição, categoria, preço de venda e de custo (com lucro e margem; o custo nunca vai para a loja) e
   variações com estoque próprio ou ilimitado. O painel mostra o lucro confirmado.
 
 ## Rodar

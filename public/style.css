@@ -159,3 +159,14 @@ textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .thumbs video{width:100%;height:100%;object-fit:cover;pointer-events:none}
 .vtag{position:absolute;inset:auto 0 0 0;background:#000a;color:#fff;font-size:11px;font-weight:700;padding:2px 0;text-align:center}
 @media(max-width:600px){.vrow{grid-template-columns:minmax(0,1fr) 100px}.vrow .check,.vrow button{grid-column:auto}}
+/* categorias */
+.chips{display:flex;gap:8px;overflow-x:auto;margin-top:18px;padding-bottom:4px;scroll-margin-top:80px}
+.chips a{flex:none;text-decoration:none;border:2px solid var(--line);border-radius:999px;padding:0 18px;min-height:44px;display:inline-flex;align-items:center;font-weight:700}
+.chips a.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.crow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)}
+@media(max-width:600px){.crow{grid-template-columns:1fr 1fr}.crow label{grid-column:1/-1}}
+.catnew{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.catnew label{flex:1 1 220px}
+.catpick{display:flex;gap:10px;align-items:end;grid-column:span 2}
+.catpick label{flex:1}
+@media(max-width:600px){.catpick{grid-column:auto;flex-wrap:wrap}}
