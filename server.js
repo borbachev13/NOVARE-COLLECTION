@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
 `);
 
-const DEFAULT_CFG = { name: 'DROP', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', ship_cents: '1990' };
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', ship_cents: '1990' };
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
 // Produtos iniciais só na primeira execução (banco vazio). Edite pelo painel.
