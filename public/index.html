@@ -19,10 +19,11 @@
 <main id="vList">
   <section class="band hero">
     <div>
-      <span class="live" id="liveTag">Carregando…</span>
+      <p class="eyebrow" id="liveTag">Carregando…</p>
       <h1 id="dropTitle">Drop</h1>
-      <p>Bolsas em tiragem limitada. Quando acabar, acabou: sem reposição.</p>
+      <p class="sub">Bolsas em tiragem limitada. Quando acabar, acabou: sem reposição.</p>
       <div class="clock" id="clock" aria-live="polite"></div>
+      <button class="hero-cta" id="heroCta">Ver as bolsas</button>
     </div>
     <svg viewBox="0 0 400 400" role="img" aria-label="Bolsa desenhada em traço dourado">
       <defs>
@@ -202,7 +203,7 @@ async function load(){
 
 function renderBrand(){
   const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;
-  $('dropTitle').textContent=c.drop;$('heroNum').textContent=c.drop.replace(/^drop\s*/i,'').toUpperCase();
+  $('dropTitle').textContent=c.drop;{const n=c.drop.replace(/^drop\s*/i,'').toUpperCase();$('heroNum').textContent=n==='NOVARE'?'':n} // o desenho já diz NOVARE
   $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Somente retirada, não enviamos';
   $('inWa').textContent=c.whatsapp?` (${c.whatsapp})`:'';
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
@@ -290,8 +291,8 @@ $('lbClose').addEventListener('click',closeLb);
 function tick(){
   if(!store)return;
   const d=store.cfg.date?new Date(store.cfg.date)-new Date():0;
-  if(d<=0){$('liveTag').textContent='Drop aberto';$('clock').innerHTML='<div><b>NO AR</b><span>compre agora</span></div>';if(!tick.open){tick.open=1;if(!$('vList').hidden)renderShop();if(prodId())renderProduct(false)}return}
-  tick.open=0;
+  if(d<=0){$('liveTag').textContent='Drop aberto · peças limitadas';$('clock').innerHTML='';$('clock').hidden=true;if(!tick.open){tick.open=1;if(!$('vList').hidden)renderShop();if(prodId())renderProduct(false)}return}
+  tick.open=0;$('clock').hidden=false;
   const s=Math.floor(d/1000);
   $('liveTag').textContent='Abre '+new Date(store.cfg.date).toLocaleString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   $('clock').innerHTML=[[Math.floor(s/86400),'dias'],[Math.floor(s%86400/3600),'horas'],[Math.floor(s%3600/60),'min'],[s%60,'seg']].map(([n,l])=>`<div><b>${pad(n)}</b><span>${l}</span></div>`).join('');
@@ -462,6 +463,7 @@ document.addEventListener('keydown',e=>{
   goImg(Math.max(0,Math.min(g.children.length-1,curImg+dir)),false);
 });
 $('shade').addEventListener('click',()=>openCart(false));
+$('heroCta').addEventListener('click',()=>$('shop').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}));
 document.addEventListener('submit',e=>{if(e.target.id==='checkout')placeOrder(e)});
 $('q').addEventListener('input',()=>store&&renderShop());
 $('sort').addEventListener('change',()=>store&&renderShop());
