@@ -555,3 +555,11 @@ th{font-weight:500}
 .auth form#fForgot{display:grid;gap:14px}
 .resetbox{border-color:var(--gold)}
 .resetrow{padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+/* para postar hoje */
+.toship{border:1px solid var(--gold);background:#fffdf9;padding:14px 16px;margin:4px 0 16px;display:grid;gap:4px}
+.shiprow{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding:8px 0}
+.shiprow .pill{margin-left:6px}
+/* kit para anunciar */
+.kit{border-top:1px solid var(--line);padding-top:16px;display:grid;gap:10px}
+.kitbtns{display:flex;gap:8px;flex-wrap:wrap}
+.kit .mini{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}

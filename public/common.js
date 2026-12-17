@@ -4,6 +4,13 @@ const brl=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sizeName=s=>s==='U'?'Único':s;
 const num=c=>'#'+c;
+// Data de postagem prevista ("2026-12-21") em palavras: "hoje (17/12)", "amanhã (18/12)", "segunda (21/12)".
+function shipLabel(d,today){
+  if(!d)return '';const [y,m,dd]=d.split('-').map(Number),t=today?today.split('-').map(Number):null;
+  const a=Date.UTC(y,m-1,dd),diff=t?Math.round((a-Date.UTC(t[0],t[1]-1,t[2]))/864e5):99,ddmm=`${String(dd).padStart(2,'0')}/${String(m).padStart(2,'0')}`;
+  if(diff<0)return `${ddmm} (atrasado)`;if(diff===0)return `hoje (${ddmm})`;if(diff===1)return `amanhã (${ddmm})`;
+  return `${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][new Date(a).getUTCDay()]} (${ddmm})`;
+}
 // "150", "150,50" ou "1.150,50" em centavos.
 const toCents=v=>{const t=String(v).trim().replace(/\s|R\$/g,'');return Math.round(parseFloat(/,/.test(t)?t.replace(/\./g,'').replace(',','.'):t)*100)||0}; // número do pedido como aparece na tela
 const safeImg=u=>/^\/img\/[a-f0-9]{32}\.(jpg|png|webp)$/.test(u)?u:'';

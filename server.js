@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
 }
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
@@ -165,7 +165,7 @@ function getProducts({ all = false, withPrice = false, withCost = false } = {}) 
       id: p.id, name: p.name, category_id: p.category_id ?? null, active: !!p.active, description: p.description, images,
       price_cents: withPrice ? p.price_cents : null,
       ...(withCost ? { cost_cents: p.cost_cents } : {}),
-      stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '', ...(withCost ? { sku: s.sku } : {}) })),
+      stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '', ...(withPrice ? { sku: s.sku } : {}) })),
     };
   });
 }
@@ -174,10 +174,27 @@ const itemsOf = db.prepare('SELECT product_id,name,size,sku,qty,price_cents,cost
 // (pedidos antigos) conta como pago por inteiro.
 const paysOf = db.prepare('SELECT id,amount_cents,created_at FROM payments WHERE order_code=? ORDER BY created_at, id');
 const paidSum = code => db.prepare('SELECT COALESCE(SUM(amount_cents),0) s FROM payments WHERE order_code=?').get(code).s;
+/* Prazo de postagem (envio com etiqueta): pedidos até o horário de corte (Configurações, padrão 13:15)
+   saem no mesmo dia; depois, no próximo dia útil. Só segunda a sexta. Sempre no horário de Brasília. */
+const BR_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' });
+function brParts(ts) {
+  const p = Object.fromEntries(BR_FMT.formatToParts(new Date(ts)).map(x => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, min: +p.hour * 60 + +p.minute, wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) };
+}
+const ymd = dt => dt.toISOString().slice(0, 10);
+const brToday = () => { const p = brParts(Date.now()); return ymd(new Date(Date.UTC(p.y, p.m - 1, p.d))); };
+function shipDateFor(ts, cutoff = getCfg().ship_cutoff || '13:15') {
+  const p = brParts(ts), [h, mi] = String(cutoff).split(':').map(Number);
+  const day = new Date(Date.UTC(p.y, p.m - 1, p.d));
+  let ok = p.wd >= 1 && p.wd <= 5 && p.min <= h * 60 + mi;
+  while (!ok) { day.setUTCDate(day.getUTCDate() + 1); const w = day.getUTCDay(); ok = w >= 1 && w <= 5; }
+  return ymd(day);
+}
+
 function withPay(o) {
   const payments = paysOf.all(o.code), sum = payments.reduce((a, p) => a + p.amount_cents, 0);
   const paid_cents = o.paid ? o.total_cents : Math.min(o.total_cents, sum);
-  return { ...o, payments, paid_cents, due_cents: o.status === 'Cancelado' ? 0 : o.total_cents - paid_cents };
+  return { ...o, payments, paid_cents, due_cents: o.status === 'Cancelado' ? 0 : o.total_cents - paid_cents, ship_by: o.delivery === 'etiqueta' ? shipDateFor(o.created_at) : '' };
 }
 function getOrders(where = '', ...args) {
   return db.prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC`).all(...args).map(o => withPay({ ...o, items: itemsOf.all(o.code) }));
@@ -366,7 +383,7 @@ const routes = {
   'GET /api/store': req => {
     const c = getCfg(), me = getCustomer(req);
     return {
-      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: +c.label_fee || 0, open: dropOpen(c) },
+      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: +c.label_fee || 0, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
       me: me ? { name: me.name, fiado: !!me.fiado } : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
     };
@@ -387,7 +404,7 @@ const routes = {
       const delivery = b.delivery === 'etiqueta' ? 'etiqueta' : 'retirada';
       const { code, total, subtotal, discount, ship, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon), delivery, labelId: b.label_id });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
-      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
+      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, ship_by: delivery === 'etiqueta' ? shipDateFor(Date.now()) : '', today: brToday(), coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
   },
 
@@ -558,7 +575,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR },
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, today: brToday(),
   }),
 
   'PATCH /api/admin/orders': async req => {
@@ -837,7 +854,8 @@ const routes = {
 
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
-    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false), pickup: str(b.pickup, 400, false), label_fee: b.label_fee === undefined ? getCfg().label_fee : String(Math.max(0, Math.round(+b.label_fee || 0))) };
+    if (b.ship_cutoff !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.ship_cutoff))) bad('Horário de corte inválido (use HH:MM)');
+    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false), pickup: str(b.pickup, 400, false), label_fee: b.label_fee === undefined ? getCfg().label_fee : String(Math.max(0, Math.round(+b.label_fee || 0))), ship_cutoff: b.ship_cutoff === undefined ? (getCfg().ship_cutoff || '13:15') : String(b.ship_cutoff) };
     if (v.date && isNaN(new Date(v.date))) bad('Data inválida');
     tx(() => { for (const [k, x] of Object.entries(v)) db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, x); });
     return { ok: true };

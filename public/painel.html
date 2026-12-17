@@ -39,6 +39,7 @@
 
     <div id="pPed">
       <div class="bar" style="justify-content:flex-end;margin-bottom:4px"><a class="btn" href="/painel/venda">Nova venda</a></div>
+      <div class="toship" id="toShip" hidden></div>
       <div class="sumbar" id="sumbar"></div>
       <div class="bar">
         <label style="flex:2 1 260px">Buscar<input id="q" placeholder="Cliente, produto, SKU, número ou WhatsApp"></label>
@@ -107,7 +108,8 @@
           <label>Chave PIX<input id="cPix" maxlength="120"></label>
           <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
         </div>
-        <label style="margin-top:14px;max-width:320px">Taxa do envio com etiqueta, por bolsa (R$)<input id="cFee" inputmode="decimal" placeholder="0,50"></label>
+        <div class="cfg" style="margin-top:14px"><label>Taxa do envio com etiqueta, por bolsa (R$)<input id="cFee" inputmode="decimal" placeholder="0,50"></label>
+        <label>Horário de corte da postagem (seg a sex)<input id="cCut" type="time" value="13:15"></label></div>
         <label style="margin-top:14px">Local e horário de retirada<textarea id="cPickup" rows="3" maxlength="400" placeholder="Ex.: Rua das Flores, 120 – Centro, São Paulo. Seg a sex, 10h às 18h."></textarea></label>
         <p class="note">Aparece para o cliente no checkout, na confirmação do pedido e em “Minha conta”. A loja não faz envio.</p>
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
@@ -173,8 +175,20 @@ function renderSum(){
     const v=sales(S.orders).filter(o=>inRange(o,range(k)));
     return `<button type="button" class="sum ${per===k?'on':''}" data-per="${k}"><span>${l}: ${plural(v.length)}</span><b>${brl(v.reduce((a,o)=>a+o.total_cents,0))}</b></button>`}).join('');
 }
+// "Para postar": pedidos com etiqueta, ainda não enviados, com postagem prevista até hoje.
+function renderShip(){
+  const open=S.orders.filter(o=>o.delivery==='etiqueta'&&!['Enviado','Cancelado'].includes(o.status));
+  const due=open.filter(o=>o.ship_by<=S.today).sort((a,b)=>a.ship_by.localeCompare(b.ship_by)||a.created_at-b.created_at),later=open.length-due.length;
+  $('toShip').hidden=!open.length;
+  $('toShip').innerHTML=`<div class="payrow"><b>Para postar hoje · ${due.length}</b><span class="small">corte às ${esc(S.cfg.ship_cutoff||'13:15')}, seg a sex${later?` · ${later} para os próximos dias`:''}</span></div>`
+    +(due.length?due.map(o=>{const late=o.ship_by<S.today;return `<div class="shiprow">
+      <span><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a> · ${esc(o.name)} <span class="small">· ${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join(', ')}</span>
+      ${late?`<span class="pill bad">atrasado · era ${esc(o.ship_by.split('-').reverse().slice(0,2).join('/'))}</span>`:''}${o.due_cents&&o.pay!=='Fiado'?'<span class="pill bad">PIX não pago</span>':''}</span>
+      <span class="acts2"><a class="btn mini ghost" href="/api/admin/etiqueta?code=${encodeURIComponent(o.code)}">Baixar etiqueta</a>${readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">Avisar que foi enviado</a>`:''}</span></div>`}).join('')
+      :'<p class="small">Nada para postar hoje.</p>');
+}
 function renderOrders(){
-  renderSum();
+  renderSum();renderShip();
   const q=$('q').value.toLowerCase().trim(),fs=$('fStatus').value,fp=$('fPay').value,fo=$('fOrig').value,r=range($('fPer').value);
   const hay=o=>[num(o.code),o.name,o.whatsapp,o.email,o.coupon,...o.items.flatMap(i=>[i.name,i.size,i.sku])].join(' ').toLowerCase();
   const list=S.orders.filter(o=>(!fs||o.status===fs)&&inRange(o,r)&&(!fo||(o.origin||'site')===fo)
@@ -230,7 +244,7 @@ function renderCats(){
     <span class="small" style="grid-column:1/-1">${n} ${n===1?'bolsa':'bolsas'}</span></form>`}).join('')
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
-function renderCfg(){const c=S.cfg;$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+function renderCfg(){const c=S.cfg;$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
 const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
@@ -253,7 +267,7 @@ document.addEventListener('submit',async e=>{
     }
     if(f.id==='cfgForm'){
       const d=$('cDate').value;
-      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,pickup:$('cPickup').value,label_fee:toCents($('cFee').value)}});
+      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,pickup:$('cPickup').value,label_fee:toCents($('cFee').value),ship_cutoff:$('cCut').value||'13:15'}});
       toast('Configurações salvas');load();
     }
   }catch(err){if(err.status===401)showLogin(true);toast(err.message)}

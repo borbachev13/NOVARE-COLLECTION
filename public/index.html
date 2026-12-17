@@ -280,13 +280,64 @@ function renderProduct(resetImg=true){
    <div class="pd-info"><div><h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="/categoria/${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div>${priceHtml(p,true)}
    ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.unlimited||s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${!s.unlimited&&s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
    ${meter(p)}${buy}
-   ${p.description?`<div class="desc">${esc(p.description)}</div>`:''}</div>`;
+   ${p.description?`<div class="desc">${esc(p.description)}</div>`:''}
+   ${logged()?kitHtml(p):''}</div>`;
   if(m.length>1&&curImg)$('gal').scrollLeft=$('gal').clientWidth*curImg;
 }
 function goImg(i,smooth=true){
   const g=$('gal');if(!g)return;curImg=i;
   g.scrollTo({left:g.clientWidth*i,behavior:smooth&&!matchMedia('(prefers-reduced-motion:reduce)').matches?'smooth':'auto'});
   document.querySelectorAll('.thumbs button').forEach((b,k)=>b.classList.toggle('on',k===i));
+}
+
+/* ---------- kit para anunciar (revendedores) ---------- */
+function kitHtml(p){
+  const ph=media(p).filter(safeImg).length,sk=p.stock.filter(s=>s.sku);
+  return `<section class="kit"><div class="lbl">Para anunciar</div>
+    <div class="kitbtns">${ph?`<button class="ghost" data-kit="zip">Baixar fotos (JPG)</button>${navigator.canShare?'<button class="ghost" data-kit="share">Salvar fotos no celular</button>':''}`:''}
+    <button class="ghost" data-copy="${esc(p.name)}">Copiar título</button>${p.description?`<button class="ghost" data-copy="${esc(p.description)}">Copiar descrição</button>`:''}</div>
+    ${sk.length?`<div class="small">SKU: ${sk.map(s=>`${p.stock.length>1?esc(sizeName(s.size))+' ':''}<button class="mini ghost" data-copy="${esc(s.sku)}">${esc(s.sku)}</button>`).join(' ')}</div>`:''}
+    <div class="small" id="kitMsg" aria-live="polite"></div></section>`;
+}
+const slug=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'bolsa';
+// Converte as fotos para JPG (formato que os marketplaces aceitam), na qualidade máxima guardada.
+async function kitPhotos(p){
+  const urls=media(p).filter(safeImg),out=[];
+  for(const [i,u] of urls.entries()){
+    $('kitMsg').textContent=`Preparando foto ${i+1} de ${urls.length}…`;
+    const bmp=await createImageBitmap(await (await fetch(u)).blob());
+    const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(bmp,0,0);bmp.close?.();
+    out.push(new File([await new Promise(r=>c.toBlob(r,'image/jpeg',.92))],`${slug(p.name)}-${i+1}.jpg`,{type:'image/jpeg'}));
+  }
+  return out;
+}
+// ZIP simples (sem compressão), feito no próprio navegador.
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0};
+async function makeZip(files){
+  const enc=new TextEncoder(),parts=[],central=[];let off=0;
+  for(const f of files){
+    const data=new Uint8Array(await f.arrayBuffer()),name=enc.encode(f.name),crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(8,0,true);h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,name.length,true);
+    parts.push(h,name,data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,name.length,true);c.setUint32(42,off,true);
+    central.push(c,name);off+=30+name.length+data.length;
+  }
+  const size=central.reduce((a,x)=>a+x.byteLength,0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...central,e],{type:'application/zip'});
+}
+async function runKit(kind){
+  const p=prod(prodId());if(!p)return;
+  try{
+    const files=await kitPhotos(p);
+    if(kind==='share'){
+      if(navigator.canShare?.({files})){await navigator.share({files,title:p.name});$('kitMsg').textContent='Fotos prontas.';return}
+      $('kitMsg').textContent='Este aparelho não permite salvar várias fotos de uma vez. Use "Baixar fotos".';return;
+    }
+    const a=document.createElement('a');a.href=URL.createObjectURL(await makeZip(files));a.download=`fotos-${slug(p.name)}.zip`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),6e4);
+    $('kitMsg').textContent=`${files.length} ${files.length===1?'foto baixada':'fotos baixadas'} em JPG.`;
+  }catch(e){if(e?.name!=='AbortError')$('kitMsg').textContent='Não foi possível preparar as fotos. Tente de novo.'}
 }
 
 /* ---------- zoom das fotos ---------- */
@@ -400,7 +451,7 @@ async function renderConta(){
      <div>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'} · ${brl(i.price_cents*i.qty)}`).join('<br>')}</div>
      ${o.discount_cents?`<div class="small">Cupom ${esc(o.coupon)}: − ${brl(o.discount_cents)}</div>`:''}
      <div><b>Total ${brl(o.total_cents)}</b></div>
-     ${etq?'<div class="small">Entrega: envio com a etiqueta que você anexou'+(o.ship_cents?` (+ ${brl(o.ship_cents)})`:'')+'</div>':['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
+     ${etq?'<div class="small">Entrega: envio com a etiqueta que você anexou'+(o.ship_cents?` (+ ${brl(o.ship_cents)})`:'')+(o.ship_by&&!['Enviado','Cancelado'].includes(o.status)?` · postagem prevista <b>${esc(shipLabel(o.ship_by,store.cfg.today))}</b>`:'')+'</div>':['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
      ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix?`<div class="ok"><div>Pague via PIX e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div></div>`:''}
      ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+num(o.code))}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
@@ -425,7 +476,7 @@ const waNum=w=>w.length<=11?'55'+w:w;
 // Cupom aplicado no checkout (conferido no servidor de novo na hora do pedido).
 let applied=null;
 // Entrega escolhida no checkout: retirada ou envio com a etiqueta (PDF) que o cliente anexa.
-let delivery='retirada',label=null;
+let delivery='etiqueta',label=null; // a maioria dos pedidos é venda de marketplace, com etiqueta
 const fee=()=>delivery==='etiqueta'?(store?.cfg.label_fee||0)*count():0; // taxa por bolsa
 function totHtml(){
   const st=sub(),d=applied?Math.min(applied.discount_cents,st):0,f=fee();
@@ -478,7 +529,7 @@ function renderCart(){
     ${o.pay==='Fiado'?'<div>Pedido no <b>fiado</b>. O pagamento fica em aberto e você acerta direto com a loja.</div>'
       :o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button data-copy="${esc(o.pix)}">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
     ${wa?`<a class="btn" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent(orderMsg(o))}" target="_blank" rel="noopener">Enviar pedido para a loja</a>`:''}
-    ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b><div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo WhatsApp quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
+    ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b>'+(o.ship_by?`<div>Postagem prevista: <b>${esc(shipLabel(o.ship_by,o.today))}</b></div>`:'')+'<div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo WhatsApp quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
     <a class="btn" href="/conta">Ver meus pedidos</a><button class="ghost" id="keepShop">Continuar na loja</button>`;
     return;
   }
@@ -496,6 +547,7 @@ function renderCart(){
    <div id="dlvRet" ${delivery==='retirada'?'':'hidden'}>${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
      <p class="small">Avisamos pelo WhatsApp quando o pedido estiver pronto para retirar.</p></div>
    <div id="dlvEtq" class="pickup" ${delivery==='etiqueta'?'':'hidden'}><b>Envio com a sua etiqueta</b>
+     <div class="small"><b>Pedidos até ${esc(store.cfg.ship_cutoff||'13:15')}, de segunda a sexta, são postados no mesmo dia.</b> Fechando agora: postagem prevista <b>${esc(shipLabel(store.cfg.ship_next,store.cfg.today))}</b>.</div>
      <div class="small">Gere a etiqueta de envio (Correios, Shopee, Mercado Envios…) com o seu endereço e anexe o PDF aqui. A gente imprime, cola no pacote e posta.${store.cfg.label_fee?` Taxa de ${brl(store.cfg.label_fee)} por bolsa.`:''}</div>
      <label class="btn ghost" for="etqFile" id="etqBtn">${label?'Trocar etiqueta':'Anexar etiqueta (PDF)'}</label><input id="etqFile" type="file" accept="application/pdf,.pdf" hidden>
      <div class="small" id="etqMsg" aria-live="polite">${label?`Etiqueta anexada: <b>${esc(label.name)}</b>`:''}</div></div>
@@ -513,7 +565,7 @@ async function placeOrder(e){
   try{
     lastOrder=await api('/api/orders',{method:'POST',body:{delivery,label_id:label?.id||'',coupon:applied?.code||'',pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
     lastOrder.customer=store.me?.name||'';
-    cart=[];applied=null;label=null;delivery='retirada';saveCart();stage='done';renderCart();load();
+    cart=[];applied=null;label=null;delivery='etiqueta';saveCart();stage='done';renderCart();load();
   }catch(err){
     if(/cupom/i.test(err.message)){applied=null;$('cpBtn').textContent='Aplicar';$('cpMsg').textContent='';$('coTot').innerHTML=totHtml()}
     $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
@@ -525,6 +577,7 @@ async function placeOrder(e){
 document.addEventListener('click',e=>{
   const z=e.target.closest('[data-zoom]');if(z){openLb(+z.dataset.zoom);return}
   const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.kit){runKit(t.dataset.kit);return}
   if(t.dataset.copy!==undefined){navigator.clipboard.writeText(t.dataset.copy).then(()=>toast('Copiado'),()=>toast('Não consegui copiar. Selecione e copie.'));return}
   if(t.dataset.img!==undefined){goImg(+t.dataset.img);return}
   if(t.dataset.size){

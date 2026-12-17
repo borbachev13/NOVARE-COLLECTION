@@ -76,7 +76,7 @@ function render(){
   const etq=O.delivery==='etiqueta';
   $('dlvTitle').textContent=etq?'Envio com etiqueta do cliente':'Retirada';
   $('labelBtn').hidden=!etq;if(etq)$('labelBtn').href='/api/admin/etiqueta?code='+encodeURIComponent(O.code);
-  $('pickup').textContent=etq?`O cliente anexou a etiqueta de envio${O.ship_cents?` e pagou ${brl(O.ship_cents)} de taxa`:''}. Baixe, imprima e cole no pacote.`
+  $('pickup').textContent=etq?`O cliente anexou a etiqueta de envio${O.ship_cents?` e pagou ${brl(O.ship_cents)} de taxa`:''}. Baixe, imprima e cole no pacote.${O.ship_by&&!['Enviado','Cancelado'].includes(O.status)?`\nPostagem prevista: ${shipLabel(O.ship_by,S.today)}.`:''}`
     :O.address&&!['Retirada no local'].includes(O.address)?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
   $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar o cliente que foi enviado”, no topo: abre o WhatsApp dele e o status muda sozinho para “Enviado”.'
     :'Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.';

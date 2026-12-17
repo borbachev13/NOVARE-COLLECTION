@@ -19,6 +19,11 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   o local de retirada e a chave PIX, e muda os dados e a senha.
 - **Painel** (`/painel`): pedidos, produtos (arraste para ordenar a vitrine), categorias,
   clientes (com senha provisória para quem esqueceu a senha), configurações e CSV.
+- **Revenda (dropshipping)**: o checkout já vem com *envio com etiqueta*; pedidos até o horário de
+  corte (Configurações, padrão 13:15, segunda a sexta, horário de Brasília) são postados no mesmo
+  dia, e cada pedido mostra a *postagem prevista*. No painel, *Para postar hoje* lista os pedidos
+  com etiqueta a postar (e os atrasados). Na página da bolsa, quem tem conta tem o *kit para
+  anunciar*: baixar as fotos em JPG (ZIP), salvar no celular, copiar título, descrição e SKU.
 - **Cupons** (aba Cupons do painel): porcentagem ou valor fixo, pedido mínimo, limite de usos,
   uma vez por cliente e validade. O cliente aplica no checkout e vê o desconto; o servidor confere
   de novo na hora do pedido. Pedidos cancelados não contam como uso, e o desconto sai do lucro.
