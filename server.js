@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS orders(
   code TEXT PRIMARY KEY, created_at INTEGER NOT NULL, name TEXT NOT NULL, whatsapp TEXT NOT NULL,
   email TEXT, cep TEXT NOT NULL, address TEXT NOT NULL, pay TEXT NOT NULL,
   ship_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, order_code TEXT NOT NULL, amount_cents INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
@@ -139,9 +141,28 @@ function getProducts({ all = false, withPrice = false, withCost = false } = {}) 
   });
 }
 const itemsOf = db.prepare('SELECT product_id,name,size,sku,qty,price_cents,cost_cents FROM order_items WHERE order_code=?');
-function getOrders(where = '', ...args) {
-  return db.prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC`).all(...args).map(o => ({ ...o, items: itemsOf.all(o.code) }));
+// Pagamentos (inteiros ou parciais) de cada pedido. Um pedido marcado como pago sem lançamentos
+// (pedidos antigos) conta como pago por inteiro.
+const paysOf = db.prepare('SELECT id,amount_cents,created_at FROM payments WHERE order_code=? ORDER BY created_at, id');
+const paidSum = code => db.prepare('SELECT COALESCE(SUM(amount_cents),0) s FROM payments WHERE order_code=?').get(code).s;
+function withPay(o) {
+  const payments = paysOf.all(o.code), sum = payments.reduce((a, p) => a + p.amount_cents, 0);
+  const paid_cents = o.paid ? o.total_cents : Math.min(o.total_cents, sum);
+  return { ...o, payments, paid_cents, due_cents: o.status === 'Cancelado' ? 0 : o.total_cents - paid_cents };
 }
+function getOrders(where = '', ...args) {
+  return db.prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC`).all(...args).map(o => withPay({ ...o, items: itemsOf.all(o.code) }));
+}
+// Lança um pagamento num pedido (até o que falta) e marca como pago quando completa. Devolve o valor usado.
+function addPayment(o, amount) {
+  const due = o.paid ? 0 : o.total_cents - paidSum(o.code);
+  const use = Math.max(0, Math.min(amount, due));
+  if (use > 0) db.prepare('INSERT INTO payments(order_code,amount_cents,created_at) VALUES(?,?,?)').run(o.code, use, Date.now());
+  if (use >= due && due > 0) db.prepare('UPDATE orders SET paid=1 WHERE code=?').run(o.code);
+  return use;
+}
+function clearPayments(code) { db.prepare('DELETE FROM payments WHERE order_code=?').run(code); db.prepare('UPDATE orders SET paid=0 WHERE code=?').run(code); }
+const cents = v => { const n = Math.round(+v); if (!(n > 0)) bad('Informe um valor maior que zero'); return n; };
 const getCategories = () => db.prepare('SELECT id,name FROM categories ORDER BY position, id').all();
 const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
 const thumbOf = u => u.startsWith('/img/') ? u.replace(/\.(jpg|png|webp)$/, '-t.jpg') : '';
@@ -347,8 +368,10 @@ const routes = {
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
     customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.created_at,c.fiado,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
-      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.paid=1) spent,
-      (SELECT COALESCE(SUM(total_cents),0) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
+      (SELECT COALESCE(SUM(CASE WHEN o.paid=1 THEN o.total_cents ELSE MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code)) END),0)
+        FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') spent,
+      (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
+        FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
     storage: { ok: STORAGE_OK, dir: DATA_DIR },
   }),
@@ -364,10 +387,10 @@ const routes = {
         if (o.status === 'Cancelado' && b.status !== 'Cancelado') changeStock(o.code, 1);
         db.prepare('UPDATE orders SET status=? WHERE code=?').run(b.status, o.code);
         // "Pago" marca o pagamento; voltar para "Aguardando pagamento" desmarca.
-        if (b.status === 'Pago') db.prepare('UPDATE orders SET paid=1 WHERE code=?').run(o.code);
-        if (b.status === 'Aguardando pagamento') db.prepare('UPDATE orders SET paid=0 WHERE code=?').run(o.code);
+        if (b.status === 'Pago') addPayment(o, o.total_cents);
+        if (b.status === 'Aguardando pagamento') clearPayments(o.code);
       }
-      if (b.paid !== undefined) db.prepare('UPDATE orders SET paid=? WHERE code=?').run(b.paid ? 1 : 0, o.code);
+      if (b.paid !== undefined) { if (b.paid) addPayment(db.prepare('SELECT * FROM orders WHERE code=?').get(o.code), o.total_cents); else clearPayments(o.code); }
       if (b.tracking !== undefined) db.prepare('UPDATE orders SET tracking=? WHERE code=?').run(str(b.tracking, 40, false).toUpperCase(), o.code);
       return { ok: true };
     });
@@ -381,19 +404,59 @@ const routes = {
       if (!o) throw new HttpError(404, 'Pedido não encontrado');
       if (o.status !== 'Cancelado') changeStock(o.code, -1);
       db.prepare('DELETE FROM order_items WHERE order_code=?').run(code);
+      db.prepare('DELETE FROM payments WHERE order_code=?').run(code);
       db.prepare('DELETE FROM orders WHERE code=?').run(code);
       return { ok: true };
     });
   },
 
-  // Libera ou bloqueia o fiado de um cliente.
+  // Pagamento parcial (ou total) de um pedido.
+  'POST /api/admin/orders/payment': async req => {
+    const b = await readJson(req), amount = cents(b.amount_cents);
+    return tx(() => {
+      const o = db.prepare('SELECT * FROM orders WHERE code=?').get(String(b.code));
+      if (!o) throw new HttpError(404, 'Pedido não encontrado');
+      if (o.status === 'Cancelado') bad('Pedido cancelado');
+      const used = addPayment(o, amount);
+      if (!used) bad('Esse pedido já está pago');
+      return { used, change: amount - used };
+    });
+  },
+  // Desfaz um lançamento de pagamento feito por engano.
+  'DELETE /api/admin/payments': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    return tx(() => {
+      const p = db.prepare('SELECT * FROM payments WHERE id=?').get(id);
+      if (!p) throw new HttpError(404, 'Pagamento não encontrado');
+      db.prepare('DELETE FROM payments WHERE id=?').run(id);
+      db.prepare('UPDATE orders SET paid=0 WHERE code=?').run(p.order_code);
+      return { ok: true };
+    });
+  },
+  // Pagamento de fiado pelo cliente: abate do pedido mais antigo para o mais novo.
+  'POST /api/admin/customers/payment': async req => {
+    const b = await readJson(req), id = Math.floor(+b.id), amount = cents(b.amount_cents);
+    return tx(() => {
+      if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+      let left = amount;
+      for (const o of db.prepare("SELECT * FROM orders WHERE customer_id=? AND pay='Fiado' AND paid=0 AND status<>'Cancelado' ORDER BY created_at, rowid").all(id)) {
+        if (left <= 0) break;
+        left -= addPayment(o, left);
+      }
+      if (left === amount) bad('Esse cliente não tem fiado em aberto');
+      return { used: amount - left, change: left };
+    });
+  },
   // Quita de uma vez todo o fiado em aberto de um cliente.
   'POST /api/admin/customers/settle': async req => {
     const id = Math.floor(+(await readJson(req)).id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
-    const r = db.prepare("UPDATE orders SET paid=1 WHERE customer_id=? AND pay='Fiado' AND paid=0 AND status<>'Cancelado'").run(id);
-    return { ok: true, orders: Number(r.changes) };
+    const open = db.prepare("SELECT * FROM orders WHERE customer_id=? AND pay='Fiado' AND paid=0 AND status<>'Cancelado'").all(id);
+    tx(() => open.forEach(o => addPayment(o, o.total_cents)));
+    return { ok: true, orders: open.length };
   },
+
+  // Libera ou bloqueia o fiado de um cliente.
 
   'PATCH /api/admin/customers': async req => {
     const b = await readJson(req), id = Math.floor(+b.id);
@@ -544,9 +607,9 @@ const routes = {
 
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
-    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'pago', 'status']]
+    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'pago', 'falta', 'status']]
       .concat(getOrders().map(o => [o.code, new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), o.name, o.whatsapp, o.email, o.cep, o.address,
-        o.items.map(i => `${i.qty}x ${i.name} ${i.size}${i.sku ? ' [' + i.sku + ']' : ''}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, o.paid ? 'sim' : 'não', o.status]));
+        o.items.map(i => `${i.qty}x ${i.name} ${i.size}${i.sku ? ' [' + i.sku + ']' : ''}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, (o.paid_cents / 100).toFixed(2).replace('.', ','), (o.due_cents / 100).toFixed(2).replace('.', ','), o.status]));
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="pedidos.csv"', 'Cache-Control': 'no-store' });
     res.end('\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
   },

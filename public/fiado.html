@@ -29,10 +29,13 @@
           <h2>Total devido</h2>
           <div class="owe" id="total" style="font-size:40px;font-family:Anton,Impact,sans-serif;font-weight:400;line-height:1.1"></div>
           <div class="small" id="since"></div>
+          <form class="catnew" id="payForm"><label>Registrar pagamento (R$)<input id="payVal" inputmode="decimal" placeholder="Ex.: 300,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
+          <p class="small">O valor abate do pedido mais antigo para o mais novo. Se não fechar um pedido, ele fica com pagamento parcial.</p>
           <a class="btn ready" id="send" target="_blank" rel="noopener">Enviar resumo pelo WhatsApp</a>
           <button class="ghost" id="settle">Marcar tudo como pago</button>
           <p class="small">“Enviar resumo” abre o WhatsApp do cliente com a lista dos pedidos em aberto, o total e a sua chave PIX. Você revisa antes de enviar.</p>
         </section>
+        <section class="card2"><h2>Pagamentos recebidos</h2><div id="hist"></div></section>
         <section class="card2"><h2>Já quitado</h2><div id="paid"></div></section>
       </div>
     </div>
@@ -55,26 +58,36 @@ async function load(){
 function render(){
   const mine=S.orders.filter(o=>o.customer_id===C.id&&o.pay==='Fiado'&&o.status!=='Cancelado');
   const open=mine.filter(o=>!o.paid).sort((a,b)=>a.created_at-b.created_at),done=mine.filter(o=>o.paid);
-  const total=open.reduce((a,o)=>a+o.total_cents,0);
+  const total=open.reduce((a,o)=>a+o.due_cents,0);
   document.title=`Fiado de ${C.name} · Painel`;
   $('title').textContent=`Fiado de ${C.name}`;
   $('contact').textContent=`${C.whatsapp} · ${C.email} · fiado ${C.fiado?'liberado':'bloqueado'}`;
   $('total').textContent=brl(total);$('total').classList.toggle('owe',total>0);
   $('since').textContent=open.length?`${open.length} ${open.length===1?'pedido':'pedidos'} em aberto, o mais antigo de ${date(open[0].created_at)}`:'Nada em aberto.';
-  $('open').innerHTML=open.length?`<table><thead><tr><th>Pedido</th><th>Itens</th><th>Valor</th><th></th></tr></thead><tbody>${open.map(o=>`<tr>
+  $('open').innerHTML=open.length?`<table><thead><tr><th>Pedido</th><th>Itens</th><th>Valor</th><th>Falta</th><th></th></tr></thead><tbody>${open.map(o=>`<tr>
     <td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a><div class="small">${date(o.created_at)} · ${esc(o.status)}</div></td>
-    <td>${o.items.map(i=>esc(itemTxt(i))).join('<br>')}</td><td><b>${brl(o.total_cents)}</b></td>
-    <td><button class="ghost mini" data-pay="${esc(o.code)}">Pago</button></td></tr>`).join('')}</tbody></table>`:'<p>Nenhum fiado em aberto.</p>';
+    <td>${o.items.map(i=>esc(itemTxt(i))).join('<br>')}</td><td>${brl(o.total_cents)}${o.paid_cents?`<div class="small">pago ${brl(o.paid_cents)}</div>`:''}</td><td><b class="owe">${brl(o.due_cents)}</b></td>
+    <td><button class="ghost mini" data-pay="${esc(o.code)}">Quitar</button></td></tr>`).join('')}</tbody></table>`:'<p>Nenhum fiado em aberto.</p>';
+  const pays=mine.flatMap(o=>o.payments.map(p=>({...p,code:o.code}))).sort((a,b)=>b.created_at-a.created_at);
+  $('hist').innerHTML=pays.length?pays.map(p=>`<div class="payrow small"><span>${new Date(p.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})} · pedido ${esc(num(p.code))}</span><span><b>${brl(p.amount_cents)}</b> <button class="mini ghost" data-undo="${p.id}">Desfazer</button></span></div>`).join(''):'<p class="small">Nenhum pagamento registrado ainda.</p>';
+  $('payForm').hidden=!open.length;$('payVal').placeholder=`Até ${brl(total)}`;
   $('paid').innerHTML=done.length?done.sort((a,b)=>b.created_at-a.created_at).map(o=>`<div class="small"><a href="/painel/pedido?code=${encodeURIComponent(o.code)}">${esc(num(o.code))}</a> · ${date(o.created_at)} · ${brl(o.total_cents)}</div>`).join(''):'<p class="small">Nenhum fiado quitado ainda.</p>';
   const w=C.whatsapp.replace(/\D/g,'');
   const msg=[`Oi, ${C.name.split(' ')[0]}! Segue o resumo do seu fiado na ${S.cfg.name}:`,'',
-    ...open.map(o=>`• Pedido ${num(o.code)} (${date(o.created_at)}): ${o.items.map(itemTxt).join(', ')} · ${brl(o.total_cents)}`),'',
+    ...open.map(o=>`• Pedido ${num(o.code)} (${date(o.created_at)}): ${o.items.map(itemTxt).join(', ')} · ${o.paid_cents?`${brl(o.total_cents)}, já pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:brl(o.total_cents)}`),'',
     `*Total em aberto: ${brl(total)}*`,S.cfg.pix?`Para pagar por PIX, a chave é ${S.cfg.pix}.`:'','Qualquer dúvida, é só chamar!'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
   $('send').hidden=!open.length||w.length<10;$('send').href=`https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
   $('settle').hidden=!open.length;
 }
-async function act(fn,msg){try{await fn();toast(msg);await load()}catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}}
+async function act(fn,msg){try{alertMsg='';await fn();toast(alertMsg||msg);await load()}catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}}
+$('payForm').addEventListener('submit',e=>{
+  e.preventDefault();const v=toCents($('payVal').value);if(!v){toast('Digite o valor pago');$('payVal').focus();return}
+  act(async()=>{const r=await api('/api/admin/customers/payment',{method:'POST',body:{id:C.id,amount_cents:v}});$('payVal').value='';
+    if(r.change)alertMsg=`Sobrou ${brl(r.change)} além da dívida (troco ou crédito).`},`Pagamento de ${brl(v)} registrado`);
+});
+let alertMsg='';
 document.addEventListener('click',e=>{
+  const u=e.target.closest('[data-undo]');if(u){if(confirm('Desfazer este pagamento?'))act(()=>api('/api/admin/payments',{method:'DELETE',body:{id:+u.dataset.undo}}),'Pagamento desfeito');return}
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.pay)act(()=>api('/api/admin/orders',{method:'PATCH',body:{code:b.dataset.pay,paid:true}}),`Pedido ${num(b.dataset.pay)} marcado como pago`);
   if(b.id==='settle'&&confirm(`Marcar todo o fiado de ${C.name} (${$('total').textContent}) como pago?`))act(()=>api('/api/admin/customers/settle',{method:'POST',body:{id:C.id}}),'Fiado quitado');

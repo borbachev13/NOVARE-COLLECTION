@@ -30,7 +30,9 @@
         <section class="card2"><h2>Excluir venda</h2><p class="small">Apaga o pedido de vez. Se ele não estiver cancelado, as bolsas voltam para o estoque. Não dá para desfazer.</p><button class="ghost danger" id="delOrder">Excluir este pedido</button></section>
       </div>
       <div style="display:grid;gap:20px">
-        <section class="card2"><h2>Pagamento</h2><div id="payInfo"></div><button class="ghost" id="togglePaid"></button></section>
+        <section class="card2"><h2>Pagamento</h2><div id="payInfo"></div>
+          <form class="catnew" id="partForm"><label>Registrar pagamento (R$)<input id="partVal" inputmode="decimal" placeholder="Ex.: 100,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
+          <button class="ghost" id="togglePaid"></button><div id="payHist"></div></section>
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
         <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
       </div>
@@ -54,11 +56,16 @@ function render(){
   $('code').textContent='Pedido '+num(O.code);
   $('when').textContent=new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
   const fi=O.pay==='Fiado';
+  const off=O.status==='Cancelado';
   $('payInfo').innerHTML=`<div style="font-size:20px"><b>${fi?'Fiado':O.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX'}</b></div>
-    <div class="${!O.paid&&fi?'owe':''}">${O.paid?'Pago':fi?`Em aberto: ${brl(O.total_cents)}`:'Ainda não pago'}</div>
-    ${fi?'<p class="small">No fiado, o cliente pode retirar antes de pagar. Marque como pago quando ele acertar.</p>':'<p class="small">Mudar o status para “Pago” também marca o pagamento.</p>'}`;
-  $('togglePaid').textContent=O.paid?'Desmarcar pagamento':'Marcar como pago';
-  $('togglePaid').hidden=O.status==='Cancelado';
+    <div class="payrow"><span>Total</span><b>${brl(O.total_cents)}</b></div>
+    <div class="payrow"><span>Pago</span><b>${brl(O.paid_cents)}</b></div>
+    <div class="payrow ${O.due_cents&&fi?'owe':''}"><span>Falta</span><b>${O.paid?'Nada, pago':brl(O.due_cents)}</b></div>
+    ${fi?'<p class="small">No fiado, o cliente pode retirar antes de pagar e pagar em partes. Registre cada valor que ele pagar.</p>':'<p class="small">Mudar o status para “Pago” também marca o pagamento inteiro.</p>'}`;
+  $('partForm').hidden=off||O.paid;$('partVal').placeholder=`Até ${brl(O.due_cents)}`;
+  $('togglePaid').textContent=O.paid?'Desmarcar pagamento':O.paid_cents?`Marcar como pago (falta ${brl(O.due_cents)})`:'Marcar como pago';
+  $('togglePaid').hidden=off;
+  $('payHist').innerHTML=O.payments.length?`<div class="lbl" style="margin-top:6px">Pagamentos registrados</div>${O.payments.map(p=>`<div class="payrow small"><span>${new Date(p.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</span><span><b>${brl(p.amount_cents)}</b> <button class="mini ghost" data-undo="${p.id}">Desfazer</button></span></div>`).join('')}`:'';
   $('status').innerHTML=S.status.map(s=>`<option ${s===O.status?'selected':''}>${esc(s)}</option>`).join('');
   const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}${i.sku?`<div class="small">SKU ${esc(i.sku)}</div>`:''}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
@@ -84,7 +91,18 @@ async function patch(body,msg){
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
 }
-$('togglePaid').addEventListener('click',()=>patch({paid:!O.paid},O.paid?'Pagamento desmarcado':'Marcado como pago'));
+$('togglePaid').addEventListener('click',()=>{if(O.paid&&O.payments.length>1&&!confirm('Desmarcar apaga todos os pagamentos registrados deste pedido. Continuar?'))return;patch({paid:!O.paid},O.paid?'Pagamento desmarcado':'Marcado como pago')});
+$('partForm').addEventListener('submit',async e=>{
+  e.preventDefault();const v=toCents($('partVal').value);if(!v){toast('Digite o valor pago');$('partVal').focus();return}
+  try{const r=await api('/api/admin/orders/payment',{method:'POST',body:{code:O.code,amount_cents:v}});$('partVal').value='';
+    toast(r.change?`Registrado ${brl(r.used)}. Sobrou ${brl(r.change)} (troco ou crédito).`:`Pagamento de ${brl(r.used)} registrado`);await load()}
+  catch(err){if(err.status===401){location.href='/painel';return}toast(err.message)}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-undo]');if(!b||!confirm('Desfazer este pagamento?'))return;
+  try{await api('/api/admin/payments',{method:'DELETE',body:{id:+b.dataset.undo}});toast('Pagamento desfeito');await load()}
+  catch(err){if(err.status===401){location.href='/painel';return}toast(err.message)}
+});
 $('delOrder').addEventListener('click',async()=>{
   if(!confirm(`Excluir o pedido ${num(O.code)} de ${O.name} (${brl(O.total_cents)}) de vez? Não dá para desfazer.`))return;
   try{await api('/api/admin/orders',{method:'DELETE',body:{code:O.code}});location.href='/painel'}

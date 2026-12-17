@@ -104,12 +104,14 @@ function render(){
   $('storageWarn').hidden=S.storage?.ok!==false;
   const valid=S.orders.filter(o=>o.status!=='Cancelado');
   const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
-  const paid=valid.filter(o=>o.paid);
-  const waiting=valid.filter(o=>!o.paid&&o.pay!=='Fiado'),owed=valid.filter(o=>!o.paid&&o.pay==='Fiado');
-  const profit=paid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty*(i.price_cents-(i.cost_cents||0)),0),0);
+  // Valores pelo que foi pago de fato (pagamentos parciais entram na proporção).
+  const sumBy=(a,f)=>a.reduce((x,o)=>x+f(o),0);
+  const paidCents=sumBy(valid,o=>o.paid_cents);
+  const profitOf=o=>o.items.reduce((b,i)=>b+i.qty*(i.price_cents-(i.cost_cents||0)),0)*(o.total_cents?o.paid_cents/o.total_cents:0);
+  const profit=Math.round(sumBy(valid,profitOf));
   const act=S.products.filter(p=>p.active),inf=act.some(unlimited);
   const stockN=act.reduce((a,p)=>a+p.stock.reduce((b,s)=>b+(s.unlimited?0:s.qty),0),0);
-  $('kpis').innerHTML=[[brl(sum(paid)),'Faturamento confirmado'],[brl(profit),'Lucro confirmado'],[brl(sum(waiting)),'Aguardando PIX'],[brl(sum(owed)),'Fiado a receber'],[valid.length,'Pedidos ativos'],
+  $('kpis').innerHTML=[[brl(paidCents),'Faturamento confirmado'],[brl(profit),'Lucro confirmado'],[brl(sumBy(valid.filter(o=>o.pay!=='Fiado'),o=>o.due_cents)),'Aguardando PIX'],[brl(sumBy(valid.filter(o=>o.pay==='Fiado'),o=>o.due_cents)),'Fiado a receber'],[valid.length,'Pedidos ativos'],
     [valid.reduce((a,o)=>a+o.items.reduce((b,i)=>b+i.qty,0),0),'Bolsas vendidas'],[stockN+(inf?' + ∞':''),'Bolsas em estoque']]
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
@@ -123,7 +125,7 @@ function renderOrders(){
   $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
-   <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay==='WhatsApp'?'Combinado':o.pay)}${o.status==='Cancelado'?'':o.paid?'<div class="small">pago</div>':`<div class="small ${o.pay==='Fiado'?'owe':''}">${o.pay==='Fiado'?'em aberto':'não pago'}</div>`}</td>
+   <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay==='WhatsApp'?'Combinado':o.pay)}${o.status==='Cancelado'?'':o.paid?'<div class="small">pago</div>':o.paid_cents?`<div class="small ${o.pay==='Fiado'?'owe':''}">parcial: falta ${brl(o.due_cents)}</div>`:`<div class="small ${o.pay==='Fiado'?'owe':''}">${o.pay==='Fiado'?'em aberto':'não pago'}</div>`}</td>
    <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(num(o.code))}">${S.status.map(s=>`<option ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}</select></td><td class="acts2">${canReady(o)&&readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">${o.status==='Pronto para retirada'?'Avisar de novo':'Avisar que está pronto'}</a>`:''}<button class="ghost danger mini" data-delorder="${esc(o.code)}">Excluir</button></td></tr>`).join('')
    :`<tr><td colspan="8">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
 }

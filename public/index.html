@@ -314,7 +314,7 @@ const STEP=['Aguardando pagamento','Pago','Pronto para retirada','Retirado'];
 // No fiado o pagamento é separado: a bolsa pode ser retirada antes de quitar.
 const STEP_FIADO=['Pedido feito','Pronto para retirada','Retirado'];
 const fiadoIdx=st=>({'Pronto para retirada':1,'Retirado':2}[st]??0);
-const payLabel=o=>o.pay==='Fiado'?(o.paid?'Fiado · quitado':'Fiado · em aberto'):o.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX';
+const payLabel=o=>o.pay==='Fiado'?(o.paid?'Fiado · quitado':o.paid_cents?`Fiado · pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:'Fiado · em aberto'):o.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX';
 const pickupHtml=t=>t?`<div class="pickup"><b>Retirada</b><div>${esc(t)}</div></div>`:'';
 async function renderConta(){
   if(!logged()){nav(`/entrar?volta=/conta`);return}
@@ -324,10 +324,10 @@ async function renderConta(){
   $('meName').value=me.name;$('meWa').value=me.whatsapp;$('meEmail').value=me.email;
   // Resumo do fiado: o que está em aberto, o total e a chave PIX.
   const fo=account.orders.filter(o=>o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado').sort((a,b)=>a.created_at-b.created_at);
-  const ft=fo.reduce((a,o)=>a+o.total_cents,0),d=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  const ft=fo.reduce((a,o)=>a+o.due_cents,0),d=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
   const fwa=(account.whatsapp||'').replace(/\D/g,'');
   $('myFiado').innerHTML=fo.length?`<section class="fiadobox"><div class="lbl">Seu fiado em aberto</div><div class="big owe">${brl(ft)}</div>
-    <ul>${fo.map(o=>`<li><span>Pedido ${esc(num(o.code))} · ${d(o.created_at)}<span class="small"> · ${o.items.map(i=>`${i.qty}x ${esc(i.name)}`).join(', ')}</span></span><b>${brl(o.total_cents)}</b></li>`).join('')}</ul>
+    <ul>${fo.map(o=>`<li><span>Pedido ${esc(num(o.code))} · ${d(o.created_at)}<span class="small"> · ${o.items.map(i=>`${i.qty}x ${esc(i.name)}`).join(', ')}</span></span><b>${brl(o.due_cents)}${o.paid_cents?`<span class="small" style="display:block;font-weight:400">pago ${brl(o.paid_cents)} de ${brl(o.total_cents)}</span>`:''}</b></li>`).join('')}</ul>
     ${account.pix?`<div class="small">Para pagar por PIX, use a chave abaixo e mande o comprovante para a loja.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div>`:''}
     ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
