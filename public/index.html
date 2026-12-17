@@ -25,19 +25,22 @@
       <div class="clock" id="clock" aria-live="polite"></div>
     </div>
     <svg viewBox="0 0 400 400" role="img" aria-label="Bolsa desenhada em traço dourado">
-      <defs><linearGradient id="gd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9c49b"/><stop offset="1" stop-color="#a8844a"/></linearGradient></defs>
-      <circle cx="200" cy="205" r="165" fill="#f6efe2"/>
-      <circle cx="200" cy="205" r="165" fill="none" stroke="#ece3d3"/>
-      <ellipse cx="200" cy="352" rx="112" ry="8" fill="#e9dcc3" opacity=".7"/>
+      <defs>
+        <linearGradient id="gd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ecd5a6"/><stop offset="1" stop-color="#b8874a"/></linearGradient>
+        <radialGradient id="glow" cx=".5" cy=".45" r=".5"><stop offset="0" stop-color="#5a4232"/><stop offset="1" stop-color="#5a4232" stop-opacity="0"/></radialGradient>
+      </defs>
+      <circle cx="200" cy="205" r="180" fill="url(#glow)"/>
+      <circle cx="200" cy="205" r="165" fill="none" stroke="#c49a58" stroke-opacity=".25"/>
+      <ellipse cx="200" cy="352" rx="112" ry="8" fill="#000" opacity=".25"/>
       <path d="M150 150 C150 80 250 80 250 150" fill="none" stroke="url(#gd)" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M165 150 C165 98 235 98 235 150" fill="none" stroke="#d9c49b" stroke-width="1.5" stroke-linecap="round"/>
-      <path d="M96 150 L304 150 L322 336 Q322 346 312 346 L88 346 Q78 346 78 336 Z" fill="#fff" stroke="url(#gd)" stroke-width="2.5" stroke-linejoin="round"/>
-      <path d="M96 150 L304 150 L300 196 Q200 226 100 196 Z" fill="#fbf7ef" stroke="url(#gd)" stroke-width="2" stroke-linejoin="round"/>
-      <rect x="187" y="198" width="26" height="20" rx="3" fill="#fff" stroke="url(#gd)" stroke-width="2"/>
-      <circle cx="200" cy="208" r="3" fill="#b8975a"/>
-      <path d="M110 330 L290 330" stroke="#ece3d3" stroke-width="1"/>
-      <text x="200" y="288" text-anchor="middle" font-family="Cormorant Garamond,Georgia,serif" font-size="30" letter-spacing="8" fill="#8a6d3b">NOVARE</text>
-      <text x="200" y="312" text-anchor="middle" font-family="Jost,Arial,sans-serif" font-size="12" letter-spacing="4" fill="#b8975a" id="heroNum"></text>
+      <path d="M165 150 C165 98 235 98 235 150" fill="none" stroke="#c49a58" stroke-opacity=".6" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M96 150 L304 150 L322 336 Q322 346 312 346 L88 346 Q78 346 78 336 Z" fill="#33241b" stroke="url(#gd)" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M96 150 L304 150 L300 196 Q200 226 100 196 Z" fill="#3e2c21" stroke="url(#gd)" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="187" y="198" width="26" height="20" rx="3" fill="#33241b" stroke="url(#gd)" stroke-width="2"/>
+      <circle cx="200" cy="208" r="3" fill="#ecd5a6"/>
+      <path d="M110 330 L290 330" stroke="#c49a58" stroke-opacity=".3" stroke-width="1"/>
+      <text x="200" y="288" text-anchor="middle" font-family="Cormorant Garamond,Georgia,serif" font-size="30" letter-spacing="8" fill="#ecd5a6">NOVARE</text>
+      <text x="200" y="312" text-anchor="middle" font-family="Jost,Arial,sans-serif" font-size="12" letter-spacing="4" fill="#c49a58" id="heroNum"></text>
     </svg>
   </section>
   <section class="band" id="shop"><div class="wrap">

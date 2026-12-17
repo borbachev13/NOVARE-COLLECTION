@@ -405,3 +405,76 @@ body,.kpis b,.clock b,.price,.code,.tot .big,.fiadobox .big,#total,h1,h2,h3{font
   .tools{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
 }
 @media(max-width:480px){header{gap:8px;padding-inline:14px}header .hbtn,#cartBtn{padding:0 10px!important;font-size:13px;min-height:38px;letter-spacing:.02em}header .logo{font-size:14px;letter-spacing:.05em}}
+
+/* =====================================================================
+   TEMA 2: couro e ouro. Chocolate profundo no topo, capa e rodapé;
+   marfim quente na vitrine; dourado caramelo nos detalhes.
+   ===================================================================== */
+:root{
+  --bg:#f7f1e7;--ink:#2a1d16;--soft:#efe4d3;--line:#e2d3bb;--mute:#6c5e52;
+  --gold:#c49a58;--gold2:#94692c;--gold3:#dcc193;
+  --cocoa:#2a1d16;--cocoa2:#3b2a20;--ivory:#f7f1e7;
+}
+body{background:var(--bg)}
+h1,h2,h3{color:var(--ink)}
+/* botões principais em chocolate, com dourado ao passar o mouse */
+button,.btn{background:var(--cocoa);border-color:var(--cocoa);color:var(--ivory)}
+button:hover:not(:disabled),.btn:hover{background:var(--gold2);border-color:var(--gold2);color:#fff}
+button.ghost,.btn.ghost{border-color:var(--gold3);color:var(--ink)}
+input,select,textarea{background:#fffdf9;border-color:var(--line)}
+
+/* topo escuro */
+header{background:var(--cocoa);color:var(--ivory);border-bottom:1px solid #4a372b;backdrop-filter:none}
+header .logo{color:var(--gold3)}
+header .btn.ghost.hbtn,header .btn.ghost,header button.ghost{color:var(--ivory)!important;border-color:rgba(220,193,147,.55)!important;background:transparent}
+header .btn.ghost:hover,header button.ghost:hover{background:rgba(220,193,147,.12)!important}
+#cartBtn{background:var(--gold);border-color:var(--gold);color:var(--cocoa);font-weight:500}
+#cartBtn:hover{background:var(--gold3);border-color:var(--gold3);color:var(--cocoa)}
+
+/* capa escura com dourado */
+.hero{background:radial-gradient(120% 90% at 75% 40%,#4a352a 0%,var(--cocoa2) 45%,var(--cocoa) 100%);color:var(--ivory);border-bottom:0}
+.hero h1{color:var(--ivory);font-weight:300}
+.hero p{color:#d9cbb8}
+.live{color:var(--gold3);border-color:rgba(220,193,147,.5)}
+.clock div{background:rgba(255,255,255,.04);border-color:rgba(220,193,147,.4);color:var(--ivory)}
+.clock b{color:var(--gold3)}
+.clock span{color:#cbbba5}
+
+/* vitrine */
+.card .pic{background:#fff;box-shadow:0 1px 0 var(--line)}
+.card h3{color:var(--ink)}
+.card .btn{background:transparent;color:var(--ink);border-color:var(--gold3)}
+.card:hover .btn{background:var(--cocoa);color:var(--ivory);border-color:var(--cocoa)}
+.tag{background:var(--cocoa);color:var(--gold3);border-color:var(--cocoa)}
+.tag.out{background:#fff;color:var(--mute);border-color:var(--line)}
+.chips a{background:#fffdf9}
+.chips a.on{background:var(--cocoa);color:var(--gold3);border-color:var(--cocoa)}
+.sizes button{background:#fffdf9;color:var(--ink)}
+.sizes button.on{background:var(--cocoa);color:var(--gold3);border-color:var(--cocoa);box-shadow:none}
+.meter{height:3px}
+section.band[style*="--soft"]{background:var(--cocoa2)!important;color:var(--ivory)}
+section.band[style*="--soft"] h2{color:var(--ivory)}
+section.band[style*="--soft"] .steps div{border-top-color:rgba(220,193,147,.5)}
+section.band[style*="--soft"] .steps b{color:var(--gold3)}
+
+/* página da bolsa */
+.gal,.gal.noimg{background:#fff}
+.qty button{background:#fffdf9}
+
+/* rodapé escuro */
+footer{background:var(--cocoa);color:var(--ivory);border-top:0}
+footer .disp{color:var(--gold3)}
+footer .small{color:#cbbba5!important}
+
+/* caixas e painel */
+.ok,.pickup,.profit{background:#fffdf9}
+.order,.card2,.fiadobox,.fiadosum{background:#fffdf9}
+aside{background:var(--bg)}
+.kpis b{color:var(--ink)}
+.tabs a.on,.tabs button.on{background:var(--cocoa);color:var(--gold3);border-color:var(--cocoa)}
+.tabs button,.tabs a{background:#fffdf9}
+a.btn.ready{background:var(--gold2);border-color:var(--gold2)}
+.toast{background:var(--cocoa);color:var(--ivory)}
+.lb{background:var(--cocoa)}
+.lb-x{background:var(--ivory);color:var(--cocoa);border-color:var(--ivory)}
+.lb-hint{color:#cbbba5}
