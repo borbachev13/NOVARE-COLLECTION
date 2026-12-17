@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
+  add('customers', 'reset_hash', "TEXT NOT NULL DEFAULT ''");  // link de nova senha: só o hash do código fica guardado
+  add('customers', 'reset_exp', 'INTEGER NOT NULL DEFAULT 0');  // validade do link
   // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
   if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
     db.exec("UPDATE orders SET paid=1 WHERE status IN ('Pago','Pronto para retirada','Retirado','Enviado','Entregue')");
@@ -439,6 +441,19 @@ const routes = {
     return { ok: true, whatsapp: cfg.whatsapp };
   },
 
+  // Link de nova senha: o cliente escolhe a própria senha (vale 24 h e uma vez só).
+  'POST /api/conta/nova-senha': async (req, res) => {
+    const g = guardTries(req, 'nsn');
+    const b = await readJson(req);
+    const token = String(b.token || '');
+    const c = /^[a-f0-9]{48}$/.test(token) ? db.prepare('SELECT * FROM customers WHERE reset_hash=?').get(crypto.createHash('sha256').update(token).digest('hex')) : null;
+    if (!c || c.reset_exp < Date.now()) { g.fail(); bad('Esse link não vale mais. Peça um novo à loja em “Esqueci minha senha”.'); }
+    if (String(b.password || '').length < 6) bad('A senha precisa ter pelo menos 6 caracteres');
+    db.prepare("UPDATE customers SET pass=?, reset_hash='', reset_exp=0, reset_at=0 WHERE id=?").run(hashPass(b.password), c.id);
+    g.ok(); loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(c.id));
+    return { ok: true, name: c.name };
+  },
+
   'POST /api/conta/entrar': async (req, res) => {
     const g = guardTries(req, 'cli');
     const b = await readJson(req);
@@ -670,6 +685,15 @@ const routes = {
   },
 
   // Gera uma senha provisória para o cliente que esqueceu a dele. Você envia pelo WhatsApp.
+  // Gera o link para o cliente criar a nova senha. Um link novo cancela o anterior.
+  'POST /api/admin/customers/resetlink': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+    const token = crypto.randomBytes(24).toString('hex');
+    db.prepare('UPDATE customers SET reset_hash=?, reset_exp=?, reset_at=0 WHERE id=?').run(crypto.createHash('sha256').update(token).digest('hex'), Date.now() + 864e5, id);
+    return { path: `/nova-senha?t=${token}` };
+  },
+
   'POST /api/admin/customers/reset': async req => {
     const id = Math.floor(+(await readJson(req)).id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
@@ -904,7 +928,7 @@ function serveShop(req, res, pathname) {
   res.writeHead(status, head); res.end(data);
 }
 
-const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta)$/;
+const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta|nova-senha)$/;
 const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html', '/painel/venda': 'venda.html' };
 function serveStatic(req, res, pathname) {
   let m;

@@ -89,7 +89,7 @@
     </form>
     <form id="fForgot" novalidate hidden>
       <h1>Esqueci minha senha</h1>
-      <p class="small">Digite o e-mail ou o WhatsApp da sua conta. A loja vai te mandar uma senha provisória pelo WhatsApp, e depois você troca em “Minha conta”.</p>
+      <p class="small">Digite o e-mail ou o WhatsApp da sua conta. A loja vai te mandar pelo WhatsApp um link para você mesmo criar a nova senha.</p>
       <label>E-mail ou WhatsApp<input id="fgLogin" autocomplete="username" placeholder="seu@email.com ou (11) 90000-0000"></label>
       <div class="err" id="fgErr" role="alert"></div>
       <button type="submit" id="fgBtn">Pedir nova senha</button>
@@ -107,6 +107,19 @@
       </div>
       <div class="err" id="upErr" role="alert"></div>
       <button type="submit" id="upBtn">Criar conta</button>
+    </form>
+  </div></section>
+</main>
+
+<main id="vReset" hidden>
+  <section class="band"><div class="wrap auth">
+    <form id="fReset" novalidate>
+      <h1>Criar nova senha</h1>
+      <p class="small">Escolha a sua nova senha. Este link vale por 24 horas e só pode ser usado uma vez.</p>
+      <label>Nova senha (mínimo 6)<input id="rsPass" type="password" autocomplete="new-password" minlength="6"></label>
+      <label>Repita a nova senha<input id="rsPass2" type="password" autocomplete="new-password"></label>
+      <div class="err" id="rsErr" role="alert"></div>
+      <button type="submit" id="rsBtn">Salvar nova senha</button>
     </form>
   </div></section>
 </main>
@@ -182,15 +195,16 @@ function nav(path){history.pushState(null,'',path);route();window.scrollTo(0,0)}
 document.addEventListener('click',e=>{
   const a=e.target.closest('a[href]');if(!a||e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||a.target)return;
   const u=new URL(a.href,location.href);
-  if(u.origin!==location.origin||!/^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta)$/.test(u.pathname))return;
+  if(u.origin!==location.origin||!/^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta|nova-senha)$/.test(u.pathname))return;
   e.preventDefault();openCart(false);if(u.pathname+u.search!==P()+location.search)nav(u.pathname+u.search);
 });
 window.addEventListener('popstate',route);
 
 function route(){
   const p=P(),id=prodId();
-  const view=id?'Prod':/^\/(entrar|cadastro)$/.test(p)?'Auth':p==='/conta'?'Conta':'List';
-  for(const v of['List','Prod','Auth','Conta'])$('v'+v).hidden=v!==view;
+  const view=id?'Prod':/^\/(entrar|cadastro)$/.test(p)?'Auth':p==='/conta'?'Conta':p==='/nova-senha'?'Reset':'List';
+  for(const v of['List','Prod','Auth','Conta','Reset'])$('v'+v).hidden=v!==view;
+  if(view==='Reset'){document.title='Criar nova senha';$('rsPass').focus()}
   closeLb();
   if(!store)return;
   if(view==='Prod')renderProduct();
@@ -315,6 +329,18 @@ function renderAuth(up){
   document.title=(up?'Criar conta':'Entrar')+' · '+store.cfg.name;
 }
 async function afterLogin(){await load();nav(back()||'/');toast(`Olá, ${store.me?.name.split(' ')[0]||''}!`)}
+// Link de nova senha (/nova-senha?t=...): o cliente escolhe a senha e já entra.
+$('fReset').addEventListener('submit',async e=>{
+  e.preventDefault();$('rsErr').textContent='';
+  const p1=$('rsPass').value,p2=$('rsPass2').value;
+  if(p1.length<6){$('rsErr').textContent='A senha precisa ter pelo menos 6 caracteres.';return}
+  if(p1!==p2){$('rsErr').textContent='As duas senhas não são iguais.';return}
+  $('rsBtn').disabled=true;
+  try{await api('/api/conta/nova-senha',{method:'POST',body:{token:new URLSearchParams(location.search).get('t')||'',password:p1}});
+    $('rsPass').value=$('rsPass2').value='';await load();history.replaceState(null,'','/conta');route();toast('Senha criada! Você já está na sua conta.')}
+  catch(err){$('rsErr').textContent=err.message}
+  finally{$('rsBtn').disabled=false}
+});
 // Esqueci minha senha
 $('forgotBtn').addEventListener('click',()=>{$('fIn').hidden=true;$('fForgot').hidden=false;$('fgOk').hidden=true;$('fgErr').textContent='';$('fgLogin').value=$('inEmail').value;$('fgLogin').focus()});
 $('fgBack').addEventListener('click',()=>{$('fForgot').hidden=true;$('fIn').hidden=false;$('inEmail').focus()});
@@ -325,7 +351,7 @@ $('fForgot').addEventListener('submit',async e=>{
   try{
     const r=await api('/api/conta/esqueci',{method:'POST',body:{login}});
     const w=String(r.whatsapp||'').replace(/\D/g,'');
-    $('fgOk').innerHTML=`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar uma senha provisória pelo WhatsApp.</div>`
+    $('fgOk').innerHTML=`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar pelo WhatsApp um link para você criar a nova senha.</div>`
       +(w?`<a class="btn ghost" href="https://wa.me/${waNum(w)}?text=${encodeURIComponent('Oi! Esqueci minha senha da loja. Meu e-mail/WhatsApp da conta é: '+login)}" target="_blank" rel="noopener">Avisar a loja no WhatsApp</a>`:'');
     $('fgOk').hidden=false;
   }catch(err){$('fgErr').textContent=err.message}
