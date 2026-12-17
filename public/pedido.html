@@ -72,7 +72,7 @@ function render(){
   $('togglePaid').textContent=O.paid?'Desmarcar pagamento':O.paid_cents?`Marcar como pago (falta ${brl(O.due_cents)})`:'Marcar como pago';
   $('togglePaid').hidden=off;
   $('payHist').innerHTML=O.payments.length?`<div class="lbl" style="margin-top:6px">Pagamentos registrados</div>${O.payments.map(p=>`<div class="payrow small"><span>${new Date(p.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</span><span><b>${brl(p.amount_cents)}</b> <button class="mini ghost" data-undo="${p.id}">Desfazer</button></span></div>`).join('')}`:'';
-  $('status').innerHTML=S.status.map(s=>`<option ${s===O.status?'selected':''}>${esc(s)}</option>`).join('');
+  $('status').innerHTML=statusOpts(S.status,O.status);
   const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}${i.sku?`<div class="small">SKU ${esc(i.sku)}</div>`:''}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
     <td>${i.cost_cents?brl(i.qty*(i.price_cents-i.cost_cents)):'<span class="small">sem custo</span>'}</td></tr>`).join('');

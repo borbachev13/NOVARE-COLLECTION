@@ -74,6 +74,9 @@ function askWa(o,cfg){
   el.querySelector('a').addEventListener('click',()=>setTimeout(()=>el.remove(),300));
   el.querySelector('button').addEventListener('click',()=>el.remove());
 }
+// Status que aparecem no menu. Enviado e Cancelado não entram (só aparecem se o pedido já estiver nele).
+const HIDDEN_ST=['Enviado','Cancelado'];
+const statusOpts=(all,cur)=>all.filter(s=>!HIDDEN_ST.includes(s)||s===cur).map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
 const canReady=o=>!['Retirado','Enviado','Cancelado'].includes(o.status)||(o.delivery==='etiqueta'&&o.status==='Enviado');
 // Status que o aviso marca: envio com etiqueta vira "Enviado"; retirada vira "Pronto para retirada".
 const readyStatus=o=>o.delivery==='etiqueta'?'Enviado':'Pronto para retirada';

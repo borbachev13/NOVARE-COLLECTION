@@ -72,7 +72,7 @@ const prod=id=>S.products.find(p=>p.id===+id);
 const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 async function load(){
   try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
-  $('status').innerHTML=S.status.filter(s=>s!=='Cancelado').map(s=>`<option ${s==='Retirado'?'selected':''}>${esc(s)}</option>`).join('');
+  $('status').innerHTML=S.status.filter(s=>!HIDDEN_ST.includes(s)).map(s=>`<option ${s==='Retirado'?'selected':''}>${esc(s)}</option>`).join('');
   const pre=+new URLSearchParams(location.search).get('cliente');if(pre)pick(S.customers.find(c=>c.id===pre));
   $('loading').hidden=true;$('f').hidden=false;renderLines();if(!cli)$('cq').focus();
 }
