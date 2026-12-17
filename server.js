@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
 }
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50' }; // label_fee: taxa por pedido do envio com etiqueta, em centavos
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
@@ -337,12 +337,12 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
   }
   const subtotal = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
   const cp = coupon ? evalCoupon(coupon, c.id, subtotal) : null; // conferido de novo aqui, na hora do pedido
-  // Envio com etiqueta do cliente: taxa fixa por pedido (Configurações), e a etiqueta precisa ser dele.
+  // Envio com etiqueta do cliente: taxa por bolsa (Configurações), e a etiqueta precisa ser dele.
   let ship = 0;
   if (delivery === 'etiqueta') {
     const l = db.prepare("SELECT * FROM labels WHERE id=? AND customer_id=? AND order_code=''").get(String(labelId), c.id);
     if (!l) bad('Anexe o PDF da etiqueta de envio');
-    ship = Math.max(0, +getCfg().label_fee || 0);
+    ship = Math.max(0, +getCfg().label_fee || 0) * lines.reduce((a, l) => a + l.qty, 0); // taxa por bolsa
   }
   const discount = cp ? cp.discount : 0, total = subtotal - discount + ship;
   const code = newCode();

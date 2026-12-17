@@ -426,12 +426,12 @@ const waNum=w=>w.length<=11?'55'+w:w;
 let applied=null;
 // Entrega escolhida no checkout: retirada ou envio com a etiqueta (PDF) que o cliente anexa.
 let delivery='retirada',label=null;
-const fee=()=>delivery==='etiqueta'?(store?.cfg.label_fee||0):0;
+const fee=()=>delivery==='etiqueta'?(store?.cfg.label_fee||0)*count():0; // taxa por bolsa
 function totHtml(){
   const st=sub(),d=applied?Math.min(applied.discount_cents,st):0,f=fee();
   return (d||f?`<div><span>Subtotal</span><span>${brl(st)}</span></div>`:'')
     +(d?`<div class="disc"><span>Cupom ${esc(applied.code)}</span><span>− ${brl(d)}</span></div>`:'')
-    +(f?`<div><span>Envio com etiqueta</span><span>+ ${brl(f)}</span></div>`:'')
+    +(f?`<div><span>Envio com etiqueta (${count()} ${count()===1?'bolsa':'bolsas'})</span><span>+ ${brl(f)}</span></div>`:'')
     +`<div class="big"><span>Total</span><span>${brl(st-d+f)}</span></div>`;
 }
 async function sendLabel(file){
@@ -492,11 +492,11 @@ function renderCart(){
   }
   if(b.querySelector('#checkout'))return; // não refaz o formulário enquanto a pessoa digita
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
-   <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)})`:''}</label></div></div>
+   <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)} por bolsa)`:''}</label></div></div>
    <div id="dlvRet" ${delivery==='retirada'?'':'hidden'}>${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
      <p class="small">Avisamos pelo WhatsApp quando o pedido estiver pronto para retirar.</p></div>
    <div id="dlvEtq" class="pickup" ${delivery==='etiqueta'?'':'hidden'}><b>Envio com a sua etiqueta</b>
-     <div class="small">Gere a etiqueta de envio (Correios, Shopee, Mercado Envios…) com o seu endereço e anexe o PDF aqui. A gente imprime, cola no pacote e posta.${store.cfg.label_fee?` Taxa de ${brl(store.cfg.label_fee)} por pedido.`:''}</div>
+     <div class="small">Gere a etiqueta de envio (Correios, Shopee, Mercado Envios…) com o seu endereço e anexe o PDF aqui. A gente imprime, cola no pacote e posta.${store.cfg.label_fee?` Taxa de ${brl(store.cfg.label_fee)} por bolsa.`:''}</div>
      <label class="btn ghost" for="etqFile" id="etqBtn">${label?'Trocar etiqueta':'Anexar etiqueta (PDF)'}</label><input id="etqFile" type="file" accept="application/pdf,.pdf" hidden>
      <div class="small" id="etqMsg" aria-live="polite">${label?`Etiqueta anexada: <b>${esc(label.name)}</b>`:''}</div></div>
    <div><label for="cpIn">Cupom de desconto</label><div class="bar cp"><input id="cpIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Digite o cupom" value="${esc(applied?.code||'')}"><button type="button" class="ghost" id="cpBtn">${applied?'Remover':'Aplicar'}</button></div><div class="small" id="cpMsg" aria-live="polite">${applied?`Cupom ${esc(applied.code)} aplicado: ${esc(applied.label)}`:''}</div></div>

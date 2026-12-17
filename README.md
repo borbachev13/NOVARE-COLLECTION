@@ -7,8 +7,8 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   categoria (`/categoria/ID`), página de cada bolsa (`/bolsa/ID`) com galeria, zoom nas fotos,
   vídeos, variações (cada uma pode ter a própria foto), escolha de quantidade e carrinho.
   **Entrega**: retirada (local e horário configurados no painel) ou **envio com a etiqueta do
-  cliente**: ele anexa o PDF da etiqueta (Correios, Shopee etc.) no checkout e paga uma taxa fixa
-  por pedido (Configurações, padrão R$ 0,50). O painel baixa a etiqueta para imprimir, e o aviso
+  cliente**: ele anexa o PDF da etiqueta (Correios, Shopee etc.) no checkout e paga uma taxa por bolsa
+  (Configurações, padrão R$ 0,50). O painel baixa a etiqueta para imprimir, e o aviso
   "foi enviado" marca o pedido como Enviado. Etiquetas ficam em `etiquetas/` na pasta de dados.
   **Pagamento**: PIX para todos. **Fiado** só para os clientes que você liberar na aba Clientes
   (o servidor confere). No fiado, o pagamento é marcado à parte: o cliente pode retirar antes de
