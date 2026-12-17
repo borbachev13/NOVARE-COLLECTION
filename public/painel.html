@@ -92,7 +92,19 @@
     <div id="pCli" hidden>
       <div class="fiadosum resetbox" id="resetBox" hidden></div>
       <div class="fiadosum" id="fiadoSum" hidden></div>
-      <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label></div>
+      <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label><button id="ncOpen" type="button">Novo cliente</button></div>
+      <form class="fiadosum" id="ncForm" hidden novalidate>
+        <b>Novo cliente</b>
+        <div class="bar">
+          <label style="flex:1 1 220px">Nome *<input id="ncName" maxlength="120" autocomplete="off"></label>
+          <label style="flex:1 1 180px">WhatsApp com DDD *<input id="ncWa" inputmode="tel" maxlength="30" placeholder="(11) 90000-0000" autocomplete="off"></label>
+          <label style="flex:1 1 220px">E-mail (opcional)<input id="ncEmail" type="email" maxlength="120" autocomplete="off"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="ncFiado"> Liberar fiado</label>
+        <p class="note" style="margin:0">Depois de criar, você manda pelo WhatsApp um link para o cliente escolher a senha dele. Sem e-mail, ele entra com o WhatsApp.</p>
+        <div class="bar"><button id="ncSave">Criar cliente</button><button type="button" class="ghost" id="ncCancel">Cancelar</button></div>
+        <div id="ncDone" hidden></div>
+      </form>
       <p class="note"><b>Fiado:</b> marque “Liberado” para o cliente poder escolher fiado no checkout. Os outros só veem PIX. A coluna mostra quanto cada um deve.</p>
       <p class="note">Se um cliente esquecer a senha (ou foi cadastrado por você aqui, sem e-mail), clique em “Link de nova senha” e envie pelo WhatsApp: ele abre o link e escolhe a própria senha. Se preferir, “Senha provisória” gera uma senha para você mandar.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Pedidos</th><th>Comprou</th><th>Fiado</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
@@ -144,6 +156,20 @@ async function load(){
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
 }
 
+function ncReset(open){$('ncForm').hidden=!open;$('ncOpen').hidden=open;$('ncDone').hidden=true;$('ncDone').innerHTML='';
+  for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;if(open)$('ncName').focus()}
+$('ncOpen').addEventListener('click',()=>ncReset(true));
+$('ncCancel').addEventListener('click',()=>ncReset(false));
+$('ncForm').addEventListener('submit',async e=>{e.preventDefault();const btn=$('ncSave');btn.disabled=true;
+  try{const c=await api('/api/admin/customers',{method:'POST',body:{name:$('ncName').value,whatsapp:$('ncWa').value,email:$('ncEmail').value,fiado:$('ncFiado').checked}});
+    const r=await api('/api/admin/customers/resetlink',{method:'POST',body:{id:c.id}});
+    const url=location.origin+r.path,w=c.whatsapp.replace(/\D/g,''),login=c.email?`o e-mail ${c.email} ou o seu WhatsApp`:'o seu WhatsApp';
+    const msg=`Oi, ${c.name.split(' ')[0]}! Seu cadastro na ${S.cfg.name} está pronto. Para criar a sua senha, é só abrir este link:\n${url}\n\nDepois, entre na loja com ${login} e a senha que você escolheu: ${location.origin}/entrar\n\nO link vale por 24 horas.`;
+    for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;
+    $('ncDone').innerHTML=`<p style="margin:0 0 8px"><b>${esc(c.name)}</b> foi criado. Agora mande o acesso para ele escolher a senha:</p><div class="bar"><a class="btn ready" href="https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Enviar acesso pelo WhatsApp</a><button type="button" class="ghost" data-copytxt="${esc(url)}">Copiar link</button></div>`;
+    $('ncDone').hidden=false;toast('Cliente criado');load()}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+  finally{btn.disabled=false}});
 function render(){
   $('storageWarn').hidden=S.storage?.ok!==false;
   const valid=S.orders.filter(o=>o.status!=='Cancelado');
