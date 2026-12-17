@@ -672,7 +672,7 @@ function serveShop(req, res, pathname) {
   try { tpl = loadPublic(path.join(PUBLIC, 'index.html')).data.toString(); } catch { return send(res, 500, 'Erro'); }
   const cfg = getCfg(), o = origin(req);
   const prods = db.prepare('SELECT id,name,description,images FROM products WHERE active=1 ORDER BY position, id').all();
-  let title = `${cfg.name} · ${cfg.drop}`, desc = 'Bolsas em tiragem limitada. Quando acabar, acabou.', img = '', status = 200;
+  let title = `${cfg.name} · ${cfg.drop}`, desc = 'Bolsas escolhidas com carinho, para acompanhar o seu dia a dia.', img = '', status = 200;
   const firstPhoto = p => parseImgs(p.images).find(u => u.startsWith('/img/')) || '';
   let m;
   if ((m = /^\/bolsa\/(\d+)$/.exec(pathname))) {
