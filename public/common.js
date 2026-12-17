@@ -23,7 +23,7 @@ async function api(path,opt={}){
 }
 // Desenho neutro de bolsa, usado quando o produto ainda não tem foto.
 function art(){
-  return `<svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="184" rx="64" ry="7" fill="#000" opacity=".12"/><path d="M68 76 Q68 26 100 26 Q132 26 132 76" fill="none" stroke="#2b2b2b" stroke-width="8" stroke-linecap="round"/><path d="M40 72 L160 72 L148 178 L52 178Z" fill="#2b2b2b"/><path d="M118 72 L160 72 L148 178 L120 178 Q134 120 118 72Z" fill="#000" opacity=".25"/><path d="M40 72 L160 72 L159 82 L41 82Z" fill="#000" opacity=".2"/><text x="100" y="134" text-anchor="middle" font-family="Anton,Impact,sans-serif" font-size="19" fill="#ff3b1f">NOVARE</text></svg>`;
+  return `<svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="182" rx="56" ry="5" fill="#e9dcc3" opacity=".7"/><path d="M76 74 C76 38 124 38 124 74" fill="none" stroke="#b8975a" stroke-width="2.5" stroke-linecap="round"/><path d="M46 74 L154 74 L164 170 Q164 176 158 176 L42 176 Q36 176 36 170 Z" fill="#fff" stroke="#b8975a" stroke-width="2" stroke-linejoin="round"/><path d="M46 74 L154 74 L152 98 Q100 114 48 98 Z" fill="#fbf7ef" stroke="#b8975a" stroke-width="1.5" stroke-linejoin="round"/><rect x="93" y="100" width="14" height="10" rx="2" fill="#fff" stroke="#b8975a" stroke-width="1.5"/><text x="100" y="146" text-anchor="middle" font-family="Cormorant Garamond,Georgia,serif" font-size="15" letter-spacing="4" fill="#8a6d3b">NOVARE</text></svg>`;
 }
 // Capa (miniatura da primeira foto; vídeos não viram capa) ou o desenho.
 function cover(p,cls='',img){const u=safeImg(img)||(p.images||[]).map(safeImg).find(Boolean);return u?`<img class="${cls}" src="${thumb(u)}" alt="${esc(p.name)}" loading="lazy" decoding="async">`:art()}

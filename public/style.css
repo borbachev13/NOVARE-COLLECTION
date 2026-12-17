@@ -2,7 +2,7 @@
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3,.disp{font-family:Anton,Impact,sans-serif;font-weight:400;line-height:1.05;margin:0;letter-spacing:.01em}
+h1,h2,h3,.disp{font-family:var(--serif);font-weight:400;line-height:1.05;margin:0;letter-spacing:.01em}
 .band{padding-block:clamp(28px,4vw,64px);padding-inline:max(5vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
 button,input,select{font:inherit;font-size:16px}
@@ -14,14 +14,14 @@ input,select{min-height:44px;width:100%;border:2px solid var(--line);border-radi
 label{display:grid;gap:4px;font-size:14px;font-weight:500}
 a{color:inherit}
 header{position:sticky;top:0;z-index:20;background:var(--ink);color:var(--bg);display:flex;align-items:center;gap:16px;padding:10px max(5vw,16px)}
-header .logo{font-family:Anton,Impact,sans-serif;font-size:26px;text-decoration:none;margin-right:auto}
+header .logo{font-family:var(--serif);font-size:26px;text-decoration:none;margin-right:auto}
 #cartBtn{background:var(--red);border-color:var(--red);color:#fff}
 .hero{background:var(--red);color:#111;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:center}
 .hero h1{font-size:clamp(52px,9vw,132px);color:#111}
 .hero p{font-size:18px;max-width:34em;margin:16px 0 24px}
 .clock{display:flex;gap:10px;flex-wrap:wrap}
 .clock div{background:#111;color:#fff;border-radius:14px;padding:10px 14px;min-width:78px;text-align:center}
-.clock b{display:block;font-family:Anton,Impact,sans-serif;font-weight:400;font-size:40px;line-height:1}
+.clock b{display:block;font-family:var(--serif);font-weight:400;font-size:40px;line-height:1}
 .clock span{font-size:13px}
 .live{display:inline-block;background:#111;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700;margin-bottom:14px}
 .hero svg{width:100%;height:auto;max-height:520px}
@@ -43,7 +43,7 @@ header .logo{font-family:Anton,Impact,sans-serif;font-size:26px;text-decoration:
 .small{font-size:14px;color:var(--mute)}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-top:24px}
 .steps div{border-top:4px solid var(--ink);padding-top:12px}
-.steps b{font-family:Anton,Impact,sans-serif;font-weight:400;font-size:28px;display:block}
+.steps b{font-family:var(--serif);font-weight:400;font-size:28px;display:block}
 footer{background:var(--ink);color:var(--bg)}
 footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .shade{position:fixed;inset:0;background:#0008;z-index:40;display:none}
@@ -63,11 +63,11 @@ aside .bd{overflow:auto;padding:16px;flex:1;display:grid;gap:14px;align-content:
 .radio label{display:flex;align-items:center;gap:8px;border:2px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer}
 .radio input{width:auto;min-height:0}
 .ok{background:var(--soft);border-radius:14px;padding:16px;display:grid;gap:8px}
-.code{font-family:Anton,Impact,sans-serif;font-size:34px;color:var(--red2)}
+.code{font-family:var(--serif);font-size:34px;color:var(--red2)}
 .err{color:var(--red2);font-weight:500}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin:20px 0}
 .kpis div{border-top:4px solid var(--ink);padding-top:8px}
-.kpis b{display:block;font-family:Anton,Impact,sans-serif;font-weight:400;font-size:clamp(30px,4vw,44px);line-height:1.1}
+.kpis b{display:block;font-family:var(--serif);font-weight:400;font-size:clamp(30px,4vw,44px);line-height:1.1}
 .kpis div:first-child{border-color:var(--red)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
 .tabs button{background:transparent;color:var(--ink);border-color:var(--line)}
@@ -246,9 +246,162 @@ a.btn.mini{min-height:36px;padding:0 12px;font-size:14px}
 .fiadolist{display:flex;gap:8px;flex-wrap:wrap}
 .fiadolist a{text-decoration:none;border:2px solid var(--line);border-radius:999px;padding:6px 14px}
 .fiadobox{border:2px solid var(--red);border-radius:16px;padding:16px;display:grid;gap:10px;margin:8px 0 24px}
-.fiadobox .big{font-family:Anton,Impact,sans-serif;font-size:40px;line-height:1.1}
+.fiadobox .big{font-family:var(--serif);font-size:40px;line-height:1.1}
 .fiadobox ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .fiadobox li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
 .fiadobox li>span{min-width:0;flex:1}.fiadobox li>b{white-space:nowrap;flex:none}
 .payrow{display:flex;justify-content:space-between;gap:12px;align-items:center}
 #open{overflow-x:auto}#open table td:last-child{white-space:nowrap}
+
+/* =====================================================================
+   TEMA: branco e dourado claro, delicado e minimalista.
+   Este bloco vem por último e redefine cores, letras e formas.
+   ===================================================================== */
+:root{
+  color-scheme:light;
+  --bg:#ffffff;--ink:#2b2722;--soft:#faf7f1;--line:#ece3d3;--mute:#7a7268;
+  --gold:#b8975a;--gold2:#8a6d3b;--gold3:#d9c49b;
+  --red:var(--gold);   /* destaque (antes vermelho) */
+  --red2:#a0473a;      /* só para dívida e erro, em tom terroso discreto */
+  --serif:'Cormorant Garamond','Cormorant',Georgia,'Times New Roman',serif;
+  --sans:'Jost','Helvetica Neue',Arial,sans-serif;
+}
+body{font:300 16px/1.65 var(--sans);letter-spacing:.01em;color:var(--ink);background:var(--bg)}
+b,strong{font-weight:500}
+h1,h2,h3,.disp{font-family:var(--serif);font-weight:500;letter-spacing:.005em;line-height:1.1}
+h1{font-weight:400}
+a{color:inherit;text-decoration-color:var(--gold3);text-underline-offset:3px}
+::selection{background:var(--gold3)}
+
+/* botões e campos: linhas finas, cantos quase retos */
+button,.btn{border-radius:2px;border:1px solid var(--ink);background:var(--ink);color:#fff;font-weight:400;letter-spacing:.04em;font-size:15px;transition:background .2s,color .2s,border-color .2s}
+button:hover:not(:disabled),.btn:hover{background:var(--gold2);border-color:var(--gold2);color:#fff}
+button.ghost,.btn.ghost{background:transparent;color:var(--ink);border-color:var(--gold3)}
+button.ghost:hover:not(:disabled),.btn.ghost:hover{background:var(--soft);color:var(--ink);border-color:var(--gold)}
+button.danger,button.ghost.danger{color:var(--red2);border-color:#e4c9c3}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+input,select,textarea{border:1px solid var(--line);border-radius:2px;background:#fff;font-weight:300}
+input:focus,select:focus,textarea:focus{border-color:var(--gold)}
+label{font-weight:400;font-size:13px;letter-spacing:.04em;color:var(--mute)}
+label.check{color:var(--ink);font-size:15px;letter-spacing:0}
+input[type=checkbox],input[type=radio]{accent-color:var(--gold2)}
+.small,.note{color:var(--mute)}
+.lbl{font-weight:400;letter-spacing:.04em;color:var(--mute);font-size:13px}
+
+/* cabeçalho */
+header{background:rgba(255,255,255,.94);backdrop-filter:blur(8px);color:var(--ink);border-bottom:1px solid var(--line);padding-block:14px}
+header .logo{font-family:var(--serif);font-weight:500;font-size:24px;letter-spacing:.22em}
+header .btn.ghost.hbtn,header .btn.ghost{color:var(--ink)!important;border-color:var(--gold3)!important}
+header button.ghost{color:var(--ink)!important;border-color:var(--gold3)!important}
+#cartBtn{background:transparent;color:var(--ink);border-color:var(--gold)}
+#cartBtn:hover{background:var(--gold2);color:#fff}
+@media(max-width:480px){header .logo{font-size:16px;letter-spacing:.14em}}
+
+/* capa */
+.hero{background:linear-gradient(180deg,#fff 0%,var(--soft) 100%);color:var(--ink);border-bottom:1px solid var(--line);min-height:min(78vh,720px)}
+.hero h1{font-size:clamp(46px,7vw,96px);color:var(--ink);font-weight:300;letter-spacing:-.005em}
+.hero p{font-size:17px;color:var(--mute);max-width:30em}
+.live{background:transparent;color:var(--gold2);border:1px solid var(--gold3);border-radius:2px;font-weight:400;letter-spacing:.08em;font-size:13px;padding:6px 14px}
+.clock div{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:2px;min-width:74px;padding:12px 12px 8px}
+.clock b{font-family:var(--serif);font-weight:400;font-size:38px;color:var(--gold2)}
+.clock span{color:var(--mute);font-size:12px;letter-spacing:.06em}
+.hero svg{max-height:560px}
+
+/* vitrine */
+.grid{gap:clamp(18px,2.5vw,36px);margin-top:28px}
+.card,a.card{background:transparent;border-radius:0}
+a.card:hover{transform:none}
+a.card:hover .pic img{transform:scale(1.03)}
+.card .pic{background:var(--soft);aspect-ratio:4/5;overflow:hidden}
+.card .pic img{transition:transform .6s ease}
+.card .body{padding:14px 2px 4px;gap:6px}
+.card h3{font-size:24px;font-weight:500}
+.price{font-weight:400;font-size:17px;letter-spacing:.02em;color:var(--ink)}
+.card .btn{background:transparent;color:var(--ink);border-color:var(--gold3);margin-top:8px}
+.card:hover .btn{border-color:var(--gold);background:var(--soft)}
+.tag{background:rgba(255,255,255,.92);color:var(--gold2);border:1px solid var(--gold3);border-radius:2px;font-weight:400;letter-spacing:.06em;font-size:12px}
+.tag.out{background:#fff;color:var(--mute);border-color:var(--line)}
+.meter{height:2px;background:var(--line);border-radius:0}
+.meter i{background:var(--gold)}
+.chips a{border:1px solid var(--line);border-radius:2px;font-weight:400;letter-spacing:.04em}
+.chips a.on{background:transparent;color:var(--gold2);border-color:var(--gold)}
+.sizes button{border-radius:2px;border-color:var(--line);font-weight:400}
+.sizes button.on{background:transparent;color:var(--gold2);border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.steps div{border-top:1px solid var(--gold3)}
+.steps b{font-family:var(--serif);font-weight:500;font-size:26px;color:var(--gold2)}
+a.price.lock{color:var(--gold2);font-size:16px}
+
+/* página da bolsa */
+.gal,.gal.noimg{border-radius:0;background:var(--soft)}
+.thumbs button{border-radius:0;border:1px solid transparent}
+.thumbs button.on{border-color:var(--gold)}
+.desc,.facts{border-top:1px solid var(--line)}
+.pd-info h1{font-weight:400}
+.qty button{border-radius:2px;border-color:var(--line);color:var(--ink);background:#fff}
+.lb{background:#fff}
+.lb-x{background:#fff;color:var(--ink);border-color:var(--gold3)}
+.lb-hint{color:var(--mute)}
+
+/* rodapé */
+footer{background:var(--soft);color:var(--ink);border-top:1px solid var(--line)}
+footer .disp{letter-spacing:.2em;font-size:22px!important}
+footer .small{color:var(--mute)!important}
+
+/* carrinho, confirmação, conta */
+.shade{background:rgba(43,39,34,.28)}
+aside .hd{border-bottom:1px solid var(--line)}
+.th{background:var(--soft);border-radius:0}
+.tot{border-top:1px solid var(--line)}
+.tot .big{font-weight:400;font-family:var(--serif);font-size:24px}
+.radio label{border:1px solid var(--line);border-radius:2px;color:var(--ink);letter-spacing:0;font-size:15px}
+.ok,.pickup{background:var(--soft);border:1px solid var(--line);border-radius:2px}
+.code{font-family:var(--serif);font-weight:500;color:var(--gold2)}
+.order,.card2,.box{border:1px solid var(--line);border-radius:2px}
+.box{border-width:1px 0 0}
+.pill{background:var(--soft);border:1px solid var(--line);border-radius:2px;font-weight:400;color:var(--gold2)}
+.pill.bad{background:#fff;color:var(--red2);border-color:#e4c9c3}
+.steps2 li{border-top:2px solid var(--line)}
+.steps2 li.done{border-color:var(--gold);color:var(--ink);font-weight:400}
+.fiadobox,.fiadosum{border:1px solid var(--gold3);border-radius:2px;background:var(--soft)}
+.fiadobox .big{font-family:var(--serif);font-weight:500}
+.owe{color:var(--red2);font-weight:500}
+.err{color:var(--red2);font-weight:400}
+.toast{background:var(--ink);color:#fff;border-radius:2px;font-weight:300;letter-spacing:.02em}
+.tabs a.on,.tabs button.on{background:transparent;color:var(--gold2);border-color:var(--gold)}
+.tabs button,.tabs a{border-radius:2px;border-color:var(--line);font-weight:400}
+
+/* painel */
+.kpis div{border-top:1px solid var(--line)}
+.kpis div:first-child{border-color:var(--gold)}
+.kpis b{font-family:var(--serif);font-weight:500;color:var(--ink)}
+.warn{background:#fbf1ee;color:var(--red2);border:1px solid #e4c9c3;border-radius:2px}
+a.btn.ready{background:var(--gold2);border-color:var(--gold2);color:#fff}
+a.btn.ready:hover{background:var(--ink);border-color:var(--ink)}
+.prow,.crow{border-bottom:1px solid var(--line)}
+.prow.dragging{box-shadow:0 12px 28px rgba(138,109,59,.18)}
+.tile{background:var(--soft);border-radius:2px}
+.tile .tag.vt{background:var(--gold2);color:#fff;border-color:var(--gold2)}
+.drop{border:1px dashed var(--gold3);border-radius:2px}
+.drop.over{border-color:var(--gold);background:var(--soft)}
+.varimgs button{border:1px solid var(--line);border-radius:2px}
+.varimgs button.on{border-color:var(--gold);border-width:2px}
+.profit{background:var(--soft);border:1px solid var(--line);border-radius:2px}
+.ed section{border-top:1px solid var(--line)}
+.savebar{border-top:1px solid var(--line)}
+.mini{border-radius:2px}
+th{font-weight:400;letter-spacing:.04em}
+.fiadolist a,.chips a{border-radius:2px}
+/* números todos na mesma altura (a serifada usa números "antigos" por padrão) */
+body,.kpis b,.clock b,.price,.code,.tot .big,.fiadobox .big,#total,h1,h2,h3{font-variant-numeric:lining-nums;font-feature-settings:"lnum" 1}
+/* celular: logo inteiro, duas bolsas por linha */
+@media(max-width:480px){header .logo{font-size:15px;letter-spacing:.06em}}
+@media(max-width:600px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 12px}
+  .card h3{font-size:19px}
+  .card .price{font-size:15px}
+  .card .btn{display:none}
+  .card .meter,.card .meter+.small{display:none}
+  .tag{font-size:11px;padding:3px 8px;top:8px;left:8px}
+  .tools{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+}
+@media(max-width:480px){header{gap:8px;padding-inline:14px}header .hbtn,#cartBtn{padding:0 10px!important;font-size:13px;min-height:38px;letter-spacing:.02em}header .logo{font-size:14px;letter-spacing:.05em}}
