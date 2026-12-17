@@ -63,7 +63,7 @@
       <div><b>Cadastre-se</b>Crie sua conta para ver os preços e comprar.</div>
       <div><b>Escolha</b>Abra a bolsa, veja as fotos e escolha a cor antes que o estoque acabe.</div>
       <div><b>Pague</b>PIX com a chave da loja. Clientes liberados também podem comprar fiado.</div>
-      <div><b>Retire</b>Quando o pedido estiver pronto, é só retirar no local combinado. Não fazemos envio.</div>
+      <div><b>Receba</b>Retire no local combinado ou anexe a sua etiqueta de envio no checkout, que a gente posta para você.</div>
     </div>
   </div></section>
 </main>
@@ -204,7 +204,7 @@ async function load(){
 function renderBrand(){
   const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;
   $('dropTitle').textContent=c.drop;{const n=c.drop.replace(/^drop\s*/i,'').toUpperCase();$('heroNum').textContent=n==='NOVARE'?'':n} // o desenho já diz NOVARE
-  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Somente retirada, não enviamos';
+  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Retirada ou envio com a sua etiqueta';
   $('inWa').textContent=c.whatsapp?` (${c.whatsapp})`:'';
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
   $('cartBtn').hidden=!logged();
@@ -321,6 +321,8 @@ $('fUp').addEventListener('submit',async e=>{
 const STEP=['Aguardando pagamento','Pago','Pronto para retirada','Retirado'];
 // No fiado o pagamento é separado: a bolsa pode ser retirada antes de quitar.
 const STEP_FIADO=['Pedido feito','Pronto para retirada','Retirado'];
+// Envio com etiqueta: as etapas terminam em "Enviado".
+const STEP_ETQ=['Aguardando pagamento','Pago','Enviado'],STEP_ETQ_FIADO=['Pedido feito','Enviado'];
 const fiadoIdx=st=>({'Pronto para retirada':1,'Retirado':2}[st]??0);
 const payLabel=o=>o.pay==='Fiado'?(o.paid?'Fiado · quitado':o.paid_cents?`Fiado · pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:'Fiado · em aberto'):o.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX';
 const pickupHtml=t=>t?`<div class="pickup"><b>Retirada</b><div>${esc(t)}</div></div>`:'';
@@ -339,14 +341,14 @@ async function renderConta(){
     ${account.pix?`<div class="small">Para pagar por PIX, use a chave abaixo e mande o comprovante para a loja.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div>`:''}
     ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
-    const fi=o.pay==='Fiado',steps=fi?STEP_FIADO:STEP,si=fi?fiadoIdx(o.status):STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
+    const fi=o.pay==='Fiado',etq=o.delivery==='etiqueta',steps=etq?(fi?STEP_ETQ_FIADO:STEP_ETQ):fi?STEP_FIADO:STEP,si=etq?(o.status==='Enviado'?steps.length-1:fi?0:Math.max(0,STEP_ETQ.indexOf(o.status))):fi?fiadoIdx(o.status):STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
     return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">Pedido ${esc(num(o.code))}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>
      <div class="small">${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} · <span class="${o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado'?'owe':''}">${esc(payLabel(o))}</span></div>
      ${o.status==='Cancelado'?'':`<ol class="steps2" style="grid-template-columns:repeat(${steps.length},minmax(0,1fr))">${steps.map((s,k)=>`<li class="${k<=si?'done':''}">${s}</li>`).join('')}</ol>`}
      <div>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'} · ${brl(i.price_cents*i.qty)}`).join('<br>')}</div>
      ${o.discount_cents?`<div class="small">Cupom ${esc(o.coupon)}: − ${brl(o.discount_cents)}</div>`:''}
      <div><b>Total ${brl(o.total_cents)}</b></div>
-     ${['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
+     ${etq?'<div class="small">Entrega: envio com a etiqueta que você anexou'+(o.ship_cents?` (+ ${brl(o.ship_cents)})`:'')+'</div>':['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
      ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix?`<div class="ok"><div>Pague via PIX e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div></div>`:''}
      ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+num(o.code))}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
@@ -370,9 +372,27 @@ const waNum=w=>w.length<=11?'55'+w:w;
 // Mensagem com o pedido completo, para o cliente mandar à loja pelo WhatsApp.
 // Cupom aplicado no checkout (conferido no servidor de novo na hora do pedido).
 let applied=null;
+// Entrega escolhida no checkout: retirada ou envio com a etiqueta (PDF) que o cliente anexa.
+let delivery='retirada',label=null;
+const fee=()=>delivery==='etiqueta'?(store?.cfg.label_fee||0):0;
 function totHtml(){
-  const st=sub(),d=applied?Math.min(applied.discount_cents,st):0;
-  return (d?`<div><span>Subtotal</span><span>${brl(st)}</span></div><div class="disc"><span>Cupom ${esc(applied.code)}</span><span>− ${brl(d)}</span></div>`:'')+`<div class="big"><span>Total</span><span>${brl(st-d)}</span></div>`;
+  const st=sub(),d=applied?Math.min(applied.discount_cents,st):0,f=fee();
+  return (d||f?`<div><span>Subtotal</span><span>${brl(st)}</span></div>`:'')
+    +(d?`<div class="disc"><span>Cupom ${esc(applied.code)}</span><span>− ${brl(d)}</span></div>`:'')
+    +(f?`<div><span>Envio com etiqueta</span><span>+ ${brl(f)}</span></div>`:'')
+    +`<div class="big"><span>Total</span><span>${brl(st-d+f)}</span></div>`;
+}
+async function sendLabel(file){
+  if(!file)return;
+  if(file.type&&file.type!=='application/pdf'&&!/\.pdf$/i.test(file.name)){$('etqMsg').textContent='A etiqueta precisa ser um arquivo PDF.';return}
+  if(file.size>5*1024*1024){$('etqMsg').textContent='O PDF passa de 5 MB.';return}
+  $('etqMsg').textContent='Enviando a etiqueta…';$('etqBtn').classList.add('busy');
+  try{
+    const r=await fetch('/api/etiqueta?nome='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':'application/pdf'},body:file,credentials:'same-origin'});
+    const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Não foi possível enviar a etiqueta');
+    label={id:d.id,name:file.name};$('formErr').textContent='';$('etqMsg').innerHTML=`Etiqueta anexada: <b>${esc(file.name)}</b>`;$('etqBtn').textContent='Trocar etiqueta';
+  }catch(e){label=null;$('etqMsg').textContent=e.message}
+  finally{$('etqBtn').classList.remove('busy')}
 }
 async function applyCoupon(){
   const code=$('cpIn').value.trim();if(!code){$('cpMsg').textContent='Digite o cupom.';return}
@@ -387,8 +407,9 @@ function orderMsg(o){
   const pickup=(o.pickup||'').trim().replace(/\s*\n\s*/g,' – ')||'no local da loja';
   return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${o.code}`,o.customer?`*Nome:* ${o.customer}`:'','',
     '*Itens:*',...items,'',
-    ...(o.discount_cents?[`*Subtotal:* ${brl(o.subtotal_cents)}`,`*Cupom:* ${o.coupon} (− ${brl(o.discount_cents)})`]:[]),
-    `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,`*Retirada:* ${pickup}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
+    ...(o.discount_cents||o.ship_cents?[`*Subtotal:* ${brl(o.subtotal_cents)}`]:[]),...(o.discount_cents?[`*Cupom:* ${o.coupon} (− ${brl(o.discount_cents)})`]:[]),
+    ...(o.ship_cents?[`*Envio com etiqueta:* + ${brl(o.ship_cents)}`]:[]),
+    `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,o.delivery==='etiqueta'?'*Entrega:* envio com a etiqueta que anexei no pedido':`*Retirada:* ${pickup}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
 }
 const count=()=>cart.reduce((a,i)=>a+i.qty,0);
 const sub=()=>cart.reduce((a,i)=>a+i.qty*(prod(i.id)?.price_cents||0),0);
@@ -405,7 +426,7 @@ function renderCart(){
     ${o.pay==='Fiado'?'<div>Pedido no <b>fiado</b>. O pagamento fica em aberto e você acerta direto com a loja.</div>'
       :o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button data-copy="${esc(o.pix)}">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
     ${wa?`<a class="btn" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent(orderMsg(o))}" target="_blank" rel="noopener">Enviar pedido para a loja</a>`:''}
-    ${pickupHtml(o.pickup)}<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar. Acompanhe em “Minha conta”.</div></div>
+    ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b><div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo WhatsApp quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
     <a class="btn" href="/conta">Ver meus pedidos</a><button class="ghost" id="keepShop">Continuar na loja</button>`;
     return;
   }
@@ -419,8 +440,13 @@ function renderCart(){
   }
   if(b.querySelector('#checkout'))return; // não refaz o formulário enquanto a pessoa digita
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
-   ${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
-   <p class="small">Somente retirada: não fazemos envio. Avisamos pelo WhatsApp quando o pedido estiver pronto.</p>
+   <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)})`:''}</label></div></div>
+   <div id="dlvRet" ${delivery==='retirada'?'':'hidden'}>${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
+     <p class="small">Avisamos pelo WhatsApp quando o pedido estiver pronto para retirar.</p></div>
+   <div id="dlvEtq" class="pickup" ${delivery==='etiqueta'?'':'hidden'}><b>Envio com a sua etiqueta</b>
+     <div class="small">Gere a etiqueta de envio (Correios, Shopee, Mercado Envios…) com o seu endereço e anexe o PDF aqui. A gente imprime, cola no pacote e posta.${store.cfg.label_fee?` Taxa de ${brl(store.cfg.label_fee)} por pedido.`:''}</div>
+     <label class="btn ghost" for="etqFile" id="etqBtn">${label?'Trocar etiqueta':'Anexar etiqueta (PDF)'}</label><input id="etqFile" type="file" accept="application/pdf,.pdf" hidden>
+     <div class="small" id="etqMsg" aria-live="polite">${label?`Etiqueta anexada: <b>${esc(label.name)}</b>`:''}</div></div>
    <div><label for="cpIn">Cupom de desconto</label><div class="bar cp"><input id="cpIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Digite o cupom" value="${esc(applied?.code||'')}"><button type="button" class="ghost" id="cpBtn">${applied?'Remover':'Aplicar'}</button></div><div class="small" id="cpMsg" aria-live="polite">${applied?`Cupom ${esc(applied.code)} aplicado: ${esc(applied.label)}`:''}</div></div>
    <div><div class="lbl">Pagamento</div><div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label>${store.me?.fiado?'<label><input type="radio" name="pay" value="Fiado"> Fiado</label>':''}</div>
    ${store.me?.fiado?'<p class="small">No fiado, você paga depois, direto com a loja.</p>':''}</div>
@@ -430,11 +456,12 @@ function renderCart(){
 
 async function placeOrder(e){
   e.preventDefault();if(sending)return;
+  if(delivery==='etiqueta'&&!label){$('formErr').textContent='Anexe o PDF da etiqueta de envio, ou escolha retirada.';return}
   sending=true;$('submitBtn').disabled=true;$('submitBtn').textContent='Enviando…';$('formErr').textContent='';
   try{
-    lastOrder=await api('/api/orders',{method:'POST',body:{coupon:applied?.code||'',pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
+    lastOrder=await api('/api/orders',{method:'POST',body:{delivery,label_id:label?.id||'',coupon:applied?.code||'',pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
     lastOrder.customer=store.me?.name||'';
-    cart=[];applied=null;saveCart();stage='done';renderCart();load();
+    cart=[];applied=null;label=null;delivery='retirada';saveCart();stage='done';renderCart();load();
   }catch(err){
     if(/cupom/i.test(err.message)){applied=null;$('cpBtn').textContent='Aplicar';$('cpMsg').textContent='';$('coTot').innerHTML=totHtml()}
     $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
@@ -486,6 +513,10 @@ $('shade').addEventListener('click',()=>openCart(false));
 $('heroCta').addEventListener('click',()=>$('shop').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}));
 document.addEventListener('submit',e=>{if(e.target.id==='checkout')placeOrder(e)});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='cpIn'){e.preventDefault();applyCoupon()}});
+document.addEventListener('change',e=>{
+  if(e.target.name==='dlv'){delivery=e.target.value;$('dlvRet').hidden=delivery!=='retirada';$('dlvEtq').hidden=delivery!=='etiqueta';$('coTot').innerHTML=totHtml();$('formErr').textContent=''}
+  if(e.target.id==='etqFile'){sendLabel(e.target.files[0]);e.target.value=''}
+});
 $('q').addEventListener('input',()=>store&&renderShop());
 $('sort').addEventListener('change',()=>store&&renderShop());
 

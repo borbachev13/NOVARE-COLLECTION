@@ -25,8 +25,9 @@
       <div style="display:grid;gap:20px">
         <section class="card2"><h2>Itens</h2><div style="overflow-x:auto"><table><thead><tr><th>Bolsa</th><th>Qtd.</th><th>Preço</th><th>Subtotal</th><th>Lucro</th></tr></thead><tbody id="items"></tbody></table></div>
           <div class="tot" id="tot"></div></section>
-        <section class="card2"><h2>Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
-          <p class="small">Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.</p></section>
+        <section class="card2"><h2 id="dlvTitle">Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
+          <a class="btn" id="labelBtn" hidden>Baixar etiqueta (PDF)</a>
+          <p class="small" id="dlvHelp"></p></section>
         <section class="card2"><h2>Excluir venda</h2><p class="small">Apaga o pedido de vez. Se ele não estiver cancelado, as bolsas voltam para o estoque. Não dá para desfazer.</p><button class="ghost danger" id="delOrder">Excluir este pedido</button></section>
       </div>
       <div style="display:grid;gap:20px">
@@ -70,8 +71,15 @@ function render(){
   const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}${i.sku?`<div class="small">SKU ${esc(i.sku)}</div>`:''}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
     <td>${i.cost_cents?brl(i.qty*(i.price_cents-i.cost_cents)):'<span class="small">sem custo</span>'}</td></tr>`).join('');
-  $('tot').innerHTML=`${O.discount_cents?`<div><span>Subtotal</span><span>${brl(O.total_cents+O.discount_cents)}</span></div><div><span>Cupom ${esc(O.coupon)}</span><span>− ${brl(O.discount_cents)}</span></div>`:''}<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit-(O.discount_cents||0))}</span></div>`:''}`;
-  $('pickup').textContent=O.address&&O.address!=='Retirada no local'?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
+  const sub=O.items.reduce((a,i)=>a+i.qty*i.price_cents,0),ship=O.ship_cents||0;
+  $('tot').innerHTML=`${O.discount_cents||ship?`<div><span>Subtotal</span><span>${brl(sub)}</span></div>`:''}${O.discount_cents?`<div><span>Cupom ${esc(O.coupon)}</span><span>− ${brl(O.discount_cents)}</span></div>`:''}${ship?`<div><span>Envio com etiqueta</span><span>+ ${brl(ship)}</span></div>`:''}<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit-(O.discount_cents||0))}</span></div>`:''}`;
+  const etq=O.delivery==='etiqueta';
+  $('dlvTitle').textContent=etq?'Envio com etiqueta do cliente':'Retirada';
+  $('labelBtn').hidden=!etq;if(etq)$('labelBtn').href='/api/admin/etiqueta?code='+encodeURIComponent(O.code);
+  $('pickup').textContent=etq?`O cliente anexou a etiqueta de envio${O.ship_cents?` e pagou ${brl(O.ship_cents)} de taxa`:''}. Baixe, imprima e cole no pacote.`
+    :O.address&&!['Retirada no local'].includes(O.address)?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
+  $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar o cliente que foi enviado”, no topo: abre o WhatsApp dele e o status muda sozinho para “Enviado”.'
+    :'Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.';
   const c=S.customers.find(x=>x.id===O.customer_id);
   const wa=O.whatsapp.replace(/\D/g,'');
   $('cli').innerHTML=`<b>${esc(O.name)}</b><div>${esc(O.whatsapp)}</div><div class="small">${esc(O.email||'')}</div>${c?`<div class="small">${c.orders} ${c.orders===1?'pedido':'pedidos'} · já comprou ${brl(c.spent)}</div>`:''}`;
@@ -84,7 +92,7 @@ function render(){
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${num(O.code)}: `],
   ];
   const waN=wa.length<=11?'55'+wa:wa;
-  const rl=canReady(O)?readyLink(O,S.cfg):'';$('readyBtn').hidden=!rl;if(rl){$('readyBtn').href=rl;$('readyBtn').textContent=O.status==='Pronto para retirada'?'Avisar o cliente de novo':'Avisar o cliente que está pronto'}
+  const rl=canReady(O)?readyLink(O,S.cfg):'';$('readyBtn').hidden=!rl;if(rl){$('readyBtn').href=rl;$('readyBtn').textContent=readyText(O,true)}
   $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${waN}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
 }
 async function patch(body,msg){
@@ -109,7 +117,7 @@ $('delOrder').addEventListener('click',async()=>{
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
 });
 // O botão abre o WhatsApp do cliente (link normal) e marca o pedido como pronto.
-$('readyBtn').addEventListener('click',()=>{if(O.status!=='Pronto para retirada')patch({status:'Pronto para retirada'},'Pedido pronto para retirada')});
+$('readyBtn').addEventListener('click',()=>{if(O.status!==readyStatus(O))patch({status:readyStatus(O)},readyStatus(O)==='Enviado'?'Pedido marcado como enviado':'Pedido pronto para retirada')});
 $('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
 load();
 }

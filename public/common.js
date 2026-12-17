@@ -33,10 +33,16 @@ function readyLink(o,cfg){
   const w=String(o.whatsapp||'').replace(/\D/g,'');if(w.length<10)return '';
   const first=String(o.name||'').split(' ')[0];
   const pickup=String(cfg.pickup||'').trim().replace(/\s*\n\s*/g,' – ');
-  const msg=`Oi, ${first}! Seu pedido ${num(o.code)} está pronto para retirada.${pickup?` Local e horário: ${pickup}.`:''} É só informar o número do pedido.${o.pay==='Fiado'&&!o.paid?' O pagamento fica no fiado, como combinado.':''} Valeu pela compra!`;
+  const fiado=o.pay==='Fiado'&&!o.paid?' O pagamento fica no fiado, como combinado.':'';
+  const msg=o.delivery==='etiqueta'
+    ?`Oi, ${first}! Seu pedido ${num(o.code)} foi postado com a etiqueta que você enviou. Acompanhe pelo rastreio da sua etiqueta.${fiado} Valeu pela compra!`
+    :`Oi, ${first}! Seu pedido ${num(o.code)} está pronto para retirada.${pickup?` Local e horário: ${pickup}.`:''} É só informar o número do pedido.${fiado} Valeu pela compra!`;
   return `https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
 }
-const canReady=o=>!['Retirado','Cancelado'].includes(o.status);
+const canReady=o=>!['Retirado','Enviado','Cancelado'].includes(o.status)||(o.delivery==='etiqueta'&&o.status==='Enviado');
+// Status que o aviso marca: envio com etiqueta vira "Enviado"; retirada vira "Pronto para retirada".
+const readyStatus=o=>o.delivery==='etiqueta'?'Enviado':'Pronto para retirada';
+const readyText=(o,long)=>o.status===readyStatus(o)?(long?'Avisar o cliente de novo':'Avisar de novo'):o.delivery==='etiqueta'?(long?'Avisar o cliente que foi enviado':'Avisar que foi enviado'):(long?'Avisar o cliente que está pronto':'Avisar que está pronto');
 new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
 /* Arrastar para reordenar. Mouse: clicar e arrastar. Dedo: segurar meio segundo e arrastar
    (um toque rápido rola a página normalmente). onDrop recebe os elementos na nova ordem. */

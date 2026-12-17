@@ -24,7 +24,9 @@ const CANONICAL_HOST = (process.env.CANONICAL_HOST || '').trim().toLowerCase();
 const NO_EMAIL = '@sem-email.novare';
 const PUBLIC = path.join(__dirname, 'public');
 // A loja só trabalha com retirada (não envia).
-const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Cancelado'];
+// Retirada: ... Pronto para retirada → Retirado. Envio com etiqueta do cliente: ... Pago → Enviado.
+const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Enviado', 'Cancelado'];
+const LABELS = path.join(DATA_DIR, 'etiquetas'); // PDFs de etiqueta enviados pelos clientes
 const PICKUP = 'Retirada no local';
 // Fotos em /img/<id>.<ext> (miniatura em /img/<id>-t.jpg); vídeos em /vid/<id>.<ext>. Tudo na pasta uploads do volume.
 const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
@@ -37,6 +39,7 @@ if (!ADMIN_PASSWORD) {
   process.exit(1);
 }
 fs.mkdirSync(UPLOADS, { recursive: true });
+fs.mkdirSync(LABELS, { recursive: true });
 
 /* ---------- banco ---------- */
 const db = new DatabaseSync(path.join(DATA_DIR, 'loja.db'));
@@ -67,6 +70,8 @@ CREATE TABLE IF NOT EXISTS coupons(
   code TEXT PRIMARY KEY, kind TEXT NOT NULL, value INTEGER NOT NULL, min_cents INTEGER NOT NULL DEFAULT 0,
   max_uses INTEGER NOT NULL DEFAULT 0, once INTEGER NOT NULL DEFAULT 0, expires TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS labels(
+  id TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, order_code TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_code TEXT NOT NULL, amount_cents INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(
@@ -110,12 +115,15 @@ CREATE TABLE IF NOT EXISTS order_items(
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch {} console.error('Renumeração dos pedidos não feita:', e.message); }
   }
-  // Status antigos de envio viram os de retirada.
-  db.exec("UPDATE orders SET status='Pronto para retirada' WHERE status='Enviado'");
-  db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
+  // Status antigos de envio viram os de retirada, uma única vez (o 'Enviado' voltou a existir com as etiquetas).
+  if (add('orders', 'delivery', "TEXT NOT NULL DEFAULT 'retirada'")) { // 'retirada' ou 'etiqueta'
+    db.exec("UPDATE orders SET status='Pronto para retirada' WHERE status='Enviado'");
+    db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
+  }
+  add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
 }
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '' };
+const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50' }; // label_fee: taxa por pedido do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 
 // Produtos de exemplo só na primeira execução (banco vazio). Edite ou exclua pelo painel.
@@ -180,6 +188,15 @@ const dropOpen = cfg => !cfg.date || new Date(cfg.date) <= new Date();
 const thumbOf = u => u.startsWith('/img/') ? u.replace(/\.(jpg|png|webp)$/, '-t.jpg') : '';
 
 // Apaga fotos e vídeos que nenhum produto usa mais (com mais de 1 hora, para não pegar envios em andamento).
+// Etiquetas anexadas que não viraram pedido em 1 dia são apagadas.
+function cleanLabels() {
+  try {
+    for (const l of db.prepare("SELECT id FROM labels WHERE order_code='' AND created_at<?").all(Date.now() - 864e5)) {
+      fs.rmSync(path.join(LABELS, `${l.id}.pdf`), { force: true });
+      db.prepare('DELETE FROM labels WHERE id=?').run(l.id);
+    }
+  } catch (e) { console.error('Limpeza de etiquetas:', e.message); }
+}
 function cleanUploads() {
   try {
     const used = new Set();
@@ -291,7 +308,7 @@ const subtotalOf = items => items.slice(0, 30).reduce((a, it) => {
 }, 0);
 
 // Cria um pedido (loja ou venda manual). items: [{id,size,qty,price_cents?}]. Precisa estar dentro de tx().
-function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin = false, coupon = '' }) {
+function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin = false, coupon = '', delivery = 'retirada', labelId = '' }) {
   if (!items.length) bad('Nenhum item no pedido');
   const lines = [];
   for (const it of items.slice(0, 30)) {
@@ -308,12 +325,21 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
   }
   const subtotal = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
   const cp = coupon ? evalCoupon(coupon, c.id, subtotal) : null; // conferido de novo aqui, na hora do pedido
-  const discount = cp ? cp.discount : 0, total = subtotal - discount;
+  // Envio com etiqueta do cliente: taxa fixa por pedido (Configurações), e a etiqueta precisa ser dele.
+  let ship = 0;
+  if (delivery === 'etiqueta') {
+    const l = db.prepare("SELECT * FROM labels WHERE id=? AND customer_id=? AND order_code=''").get(String(labelId), c.id);
+    if (!l) bad('Anexe o PDF da etiqueta de envio');
+    ship = Math.max(0, +getCfg().label_fee || 0);
+  }
+  const discount = cp ? cp.discount : 0, total = subtotal - discount + ship;
   const code = newCode();
-  db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id,origin,coupon,discount_cents) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', PICKUP, pay, 0, total, status, c.id, origin, cp ? cp.code : '', discount);
+  const etq = delivery === 'etiqueta';
+  db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id,origin,coupon,discount_cents,delivery,label_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', etq ? 'Envio com etiqueta do cliente' : PICKUP, pay, ship, total, status, c.id, origin, cp ? cp.code : '', discount, etq ? 'etiqueta' : 'retirada', etq ? String(labelId) : '');
+  if (etq) db.prepare('UPDATE labels SET order_code=? WHERE id=?').run(code, String(labelId));
   for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
-  return { code, total, subtotal, discount, coupon: cp ? cp.code : '', lines };
+  return { code, total, subtotal, discount, ship, coupon: cp ? cp.code : '', lines };
 }
 
 function readContact(b, emailOptional = false) {
@@ -328,7 +354,7 @@ const routes = {
   'GET /api/store': req => {
     const c = getCfg(), me = getCustomer(req);
     return {
-      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, open: dropOpen(c) },
+      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: +c.label_fee || 0, open: dropOpen(c) },
       me: me ? { name: me.name, fiado: !!me.fiado } : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
     };
@@ -346,10 +372,25 @@ const routes = {
     const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
-      const { code, total, subtotal, discount, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon) });
+      const delivery = b.delivery === 'etiqueta' ? 'etiqueta' : 'retirada';
+      const { code, total, subtotal, discount, ship, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon), delivery, labelId: b.label_id });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
-      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
+      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
+  },
+
+  // O cliente anexa o PDF da etiqueta de envio (até 5 MB). Devolve o id para o pedido.
+  'POST /api/etiqueta': async (req, res, url) => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const buf = await readBody(req, 5 * 1024 * 1024);
+    if (buf.subarray(0, 5).toString() !== '%PDF-') bad('Envie a etiqueta em PDF');
+    if (db.prepare("SELECT COUNT(*) n FROM labels WHERE customer_id=? AND order_code='' AND created_at>?").get(me.id, Date.now() - 864e5).n >= 20) throw new HttpError(429, 'Muitas etiquetas enviadas. Tente mais tarde.');
+    const id = crypto.randomBytes(16).toString('hex');
+    fs.writeFileSync(path.join(LABELS, `${id}.pdf`), buf);
+    db.prepare('INSERT INTO labels(id,customer_id,name,created_at) VALUES(?,?,?,?)').run(id, me.id, str(url.searchParams.get('nome'), 120, false), Date.now());
+    cleanLabels();
+    return { id };
   },
 
   // Confere o cupom antes do pedido, para mostrar o desconto no checkout.
@@ -497,6 +538,16 @@ const routes = {
   },
 
   // Exclui uma venda de vez. Se ela não estava cancelada, as bolsas voltam para o estoque.
+  // Baixa a etiqueta em PDF de um pedido (só o painel).
+  'GET /api/admin/etiqueta': (req, res, url) => {
+    const o = db.prepare('SELECT code,label_id FROM orders WHERE code=?').get(String(url.searchParams.get('code')));
+    if (!o || !/^[a-f0-9]{32}$/.test(o.label_id)) throw new HttpError(404, 'Esse pedido não tem etiqueta');
+    let data;
+    try { data = fs.readFileSync(path.join(LABELS, `${o.label_id}.pdf`)); } catch { throw new HttpError(404, 'Arquivo da etiqueta não encontrado'); }
+    res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="etiqueta-pedido-${o.code}.pdf"`, 'Cache-Control': 'no-store' });
+    res.end(data);
+  },
+
   'DELETE /api/admin/orders': async req => {
     const code = String((await readJson(req)).code);
     return tx(() => {
@@ -505,6 +556,7 @@ const routes = {
       if (o.status !== 'Cancelado') changeStock(o.code, -1);
       db.prepare('DELETE FROM order_items WHERE order_code=?').run(code);
       db.prepare('DELETE FROM payments WHERE order_code=?').run(code);
+      if (o.label_id) { fs.rmSync(path.join(LABELS, `${o.label_id}.pdf`), { force: true }); db.prepare('DELETE FROM labels WHERE id=?').run(o.label_id); }
       db.prepare('DELETE FROM orders WHERE code=?').run(code);
       return { ok: true };
     });
@@ -734,7 +786,7 @@ const routes = {
 
   'PUT /api/admin/config': async req => {
     const b = await readJson(req);
-    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false), pickup: str(b.pickup, 400, false) };
+    const v = { name: str(b.name, 40), drop: str(b.drop, 60), date: str(b.date, 30, false), pix: str(b.pix, 120, false), whatsapp: str(b.whatsapp, 30, false), pickup: str(b.pickup, 400, false), label_fee: b.label_fee === undefined ? getCfg().label_fee : String(Math.max(0, Math.round(+b.label_fee || 0))) };
     if (v.date && isNaN(new Date(v.date))) bad('Data inválida');
     tx(() => { for (const [k, x] of Object.entries(v)) db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, x); });
     return { ok: true };
@@ -888,4 +940,5 @@ http.createServer(async (req, res) => {
   console.log(`Banco de dados em: ${path.join(DATA_DIR, 'loja.db')}`);
   if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos, clientes e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
   cleanUploads();
+  cleanLabels();
 });
