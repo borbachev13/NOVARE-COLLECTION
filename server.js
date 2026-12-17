@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'coupon', "TEXT NOT NULL DEFAULT ''");        // cupom usado
   add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
+  add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
   // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
   if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
     db.exec("UPDATE orders SET paid=1 WHERE status IN ('Pago','Pronto para retirada','Retirado','Enviado','Entregue')");
@@ -241,8 +242,11 @@ const publicCustomer = c => { const { pass, ...rest } = c; return { ...rest, ema
 
 // Limite de tentativas de senha por IP (painel e clientes).
 const tries = new Map();
+// IP do visitante: atrás do Railway, o último endereço de X-Forwarded-For é o que o próprio Railway anotou
+// (o cliente não consegue forjar esse). Sem ele, cada pessoa contaria como o mesmo IP do Railway.
+const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress;
 function guardTries(req, key) {
-  const k = `${key}:${req.socket.remoteAddress}`, t = tries.get(k) || { n: 0, at: 0 };
+  const k = `${key}:${clientIp(req)}`, t = tries.get(k) || { n: 0, at: 0 };
   if (t.n >= 8 && Date.now() - t.at < 15 * 60e3) throw new HttpError(429, 'Muitas tentativas. Espere 15 minutos.');
   return { fail: () => tries.set(k, { n: t.n + 1, at: Date.now() }), ok: () => tries.delete(k) };
 }
@@ -422,13 +426,26 @@ const routes = {
     loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(id));
     return { ok: true };
   },
+  // "Esqueci minha senha": registra o pedido para a loja mandar uma senha provisória pelo WhatsApp.
+  // A resposta é sempre a mesma, para ninguém descobrir quem é cliente.
+  'POST /api/conta/esqueci': async req => {
+    const g = guardTries(req, 'esq');
+    const login = String((await readJson(req)).login || '').trim().toLowerCase();
+    if (!login) bad('Digite seu e-mail ou WhatsApp');
+    g.fail(); // conta como tentativa: no máximo alguns pedidos por IP a cada 15 minutos
+    const c = login.includes('@') ? db.prepare('SELECT * FROM customers WHERE email=?').get(login) : byPhone(login);
+    if (c) db.prepare('UPDATE customers SET reset_at=? WHERE id=?').run(Date.now(), c.id);
+    const cfg = getCfg();
+    return { ok: true, whatsapp: cfg.whatsapp };
+  },
+
   'POST /api/conta/entrar': async (req, res) => {
     const g = guardTries(req, 'cli');
     const b = await readJson(req);
     const login = String(b.email || '').trim().toLowerCase();
     const c = login.includes('@') ? db.prepare('SELECT * FROM customers WHERE email=?').get(login) : byPhone(login);
     if (!c || !checkPass(b.password || '', c.pass)) { g.fail(); throw new HttpError(401, 'E-mail/WhatsApp ou senha incorretos'); }
-    g.ok(); loginCustomer(res, c);
+    g.ok(); if (c.reset_at) db.prepare('UPDATE customers SET reset_at=0 WHERE id=?').run(c.id); loginCustomer(res, c);
     return { ok: true };
   },
   'POST /api/conta/sair': (req, res) => { setCookie(res, 'cli', '', 0, 'Lax'); return { ok: true }; },
@@ -507,7 +524,7 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.reset_at,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
       (SELECT COALESCE(SUM(CASE WHEN o.paid=1 THEN o.total_cents ELSE MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code)) END),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') spent,
@@ -657,7 +674,7 @@ const routes = {
     const id = Math.floor(+(await readJson(req)).id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
     const a = 'abcdefghjkmnpqrstuvwxyz23456789', temp = Array.from(crypto.randomBytes(8), b => a[b % a.length]).join('');
-    db.prepare('UPDATE customers SET pass=? WHERE id=?').run(hashPass(temp), id);
+    db.prepare('UPDATE customers SET pass=?, reset_at=0 WHERE id=?').run(hashPass(temp), id);
     return { password: temp };
   },
 

@@ -85,7 +85,16 @@
       <label>Senha<input id="inPass" type="password" autocomplete="current-password" required></label>
       <div class="err" id="inErr" role="alert"></div>
       <button type="submit">Entrar</button>
-      <p class="small">Esqueceu a senha? Chame a loja no WhatsApp<span id="inWa"></span> e peça uma senha provisória.</p>
+      <button type="button" class="linkbtn" id="forgotBtn">Esqueci minha senha</button>
+    </form>
+    <form id="fForgot" novalidate hidden>
+      <h1>Esqueci minha senha</h1>
+      <p class="small">Digite o e-mail ou o WhatsApp da sua conta. A loja vai te mandar uma senha provisória pelo WhatsApp, e depois você troca em “Minha conta”.</p>
+      <label>E-mail ou WhatsApp<input id="fgLogin" autocomplete="username" placeholder="seu@email.com ou (11) 90000-0000"></label>
+      <div class="err" id="fgErr" role="alert"></div>
+      <button type="submit" id="fgBtn">Pedir nova senha</button>
+      <div id="fgOk" class="ok" hidden></div>
+      <button type="button" class="linkbtn" id="fgBack">Voltar para Entrar</button>
     </form>
     <form id="fUp" novalidate hidden>
       <h1>Criar conta</h1>
@@ -205,7 +214,6 @@ function renderBrand(){
   const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;
   $('dropTitle').textContent=c.drop;{const n=c.drop.replace(/^drop\s*/i,'').toUpperCase();$('heroNum').textContent=n==='NOVARE'?'':n} // o desenho já diz NOVARE
   $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Retirada ou envio com a sua etiqueta';
-  $('inWa').textContent=c.whatsapp?` (${c.whatsapp})`:'';
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
   $('cartBtn').hidden=!logged();
   for(const o of document.querySelectorAll('#sort .pr')){o.disabled=!logged();o.textContent=o.value==='asc'?'Menor preço':'Maior preço';if(!logged())o.textContent+=' (entre para usar)'}
@@ -301,12 +309,28 @@ function tick(){
 /* ---------- conta ---------- */
 function renderAuth(up){
   if(logged()){nav(back()||'/conta');return}
-  $('fIn').hidden=up;$('fUp').hidden=!up;
+  $('fIn').hidden=up;$('fUp').hidden=!up;$('fForgot').hidden=true;
   const v=location.search;$('tabIn').href='/entrar'+v;$('tabUp').href='/cadastro'+v;
   $('tabIn').classList.toggle('on',!up);$('tabUp').classList.toggle('on',up);
   document.title=(up?'Criar conta':'Entrar')+' · '+store.cfg.name;
 }
 async function afterLogin(){await load();nav(back()||'/');toast(`Olá, ${store.me?.name.split(' ')[0]||''}!`)}
+// Esqueci minha senha
+$('forgotBtn').addEventListener('click',()=>{$('fIn').hidden=true;$('fForgot').hidden=false;$('fgOk').hidden=true;$('fgErr').textContent='';$('fgLogin').value=$('inEmail').value;$('fgLogin').focus()});
+$('fgBack').addEventListener('click',()=>{$('fForgot').hidden=true;$('fIn').hidden=false;$('inEmail').focus()});
+$('fForgot').addEventListener('submit',async e=>{
+  e.preventDefault();$('fgErr').textContent='';const login=$('fgLogin').value.trim();
+  if(!login){$('fgErr').textContent='Digite seu e-mail ou WhatsApp.';$('fgLogin').focus();return}
+  $('fgBtn').disabled=true;
+  try{
+    const r=await api('/api/conta/esqueci',{method:'POST',body:{login}});
+    const w=String(r.whatsapp||'').replace(/\D/g,'');
+    $('fgOk').innerHTML=`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar uma senha provisória pelo WhatsApp.</div>`
+      +(w?`<a class="btn ghost" href="https://wa.me/${waNum(w)}?text=${encodeURIComponent('Oi! Esqueci minha senha da loja. Meu e-mail/WhatsApp da conta é: '+login)}" target="_blank" rel="noopener">Avisar a loja no WhatsApp</a>`:'');
+    $('fgOk').hidden=false;
+  }catch(err){$('fgErr').textContent=err.message}
+  finally{$('fgBtn').disabled=false}
+});
 $('fIn').addEventListener('submit',async e=>{
   e.preventDefault();$('inErr').textContent='';
   try{await api('/api/conta/entrar',{method:'POST',body:{email:$('inEmail').value,password:$('inPass').value}});$('inPass').value='';afterLogin()}
