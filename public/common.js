@@ -47,7 +47,7 @@ function readyLink(o,cfg){
   return `https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
 }
 // QR Code do PIX (para quem está no computador: aponta o celular e paga). Precisa de /qr.js.
-const pixQr=code=>code&&typeof qrSvg==='function'?`<div class="pixqr">${qrSvg(code,{px:196,label:'QR Code do PIX'})}<span class="small">No computador? Abra o app do banco no celular, escolha pagar com PIX e aponte a câmera para o QR Code.</span></div>`:'';
+const pixQr=code=>code&&typeof qrSvg==='function'?`<div class="pixqr">${qrSvg(code,{px:196,label:'QR Code do PIX'})}<span class="small">Pague pelo QR Code (app do banco › PIX › ler QR Code) ou pelo copia e cola abaixo.</span></div>`:'';
 /* Mensagem de WhatsApp para o status atual do pedido (aparece quando você muda o status).
    Enviado e Cancelado não mostram o aviso. */
 function statusLink(o,cfg){
