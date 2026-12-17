@@ -39,12 +39,21 @@
 
     <div id="pPed">
       <div class="bar" style="justify-content:flex-end;margin-bottom:4px"><a class="btn" href="/painel/venda">Nova venda</a></div>
+      <div class="sumbar" id="sumbar"></div>
       <div class="bar">
-        <label>Buscar<input id="q" placeholder="Número do pedido, nome ou WhatsApp"></label>
+        <label style="flex:2 1 260px">Buscar<input id="q" placeholder="Cliente, produto, SKU, número ou WhatsApp"></label>
+        <label>Período<select id="fPer">
+          <option value="">Todos</option><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="semana">Esta semana</option>
+          <option value="mes">Este mês</option><option value="mespassado">Mês passado</option><option value="custom">Escolher datas…</option></select></label>
+        <label id="perFrom" hidden>De<input id="fFrom" type="date"></label>
+        <label id="perTo" hidden>Até<input id="fTo" type="date"></label>
         <label>Status<select id="fStatus"><option value="">Todos</option></select></label>
+        <label>Pagamento<select id="fPay"><option value="">Todos</option><option value="PIX">PIX</option><option value="Fiado">Fiado</option><option value="aberto">Com valor em aberto</option></select></label>
+        <label>Origem<select id="fOrig"><option value="">Todas</option><option value="site">Loja</option><option value="painel">Venda no painel</option></select></label>
         <a class="btn ghost" href="/api/admin/orders.csv">Baixar CSV</a>
       </div>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th><th></th></tr></thead><tbody id="orders"></tbody></table></div>
+      <div class="sumfoot" id="sumfoot"></div>
     </div>
 
     <div id="pProd" hidden>
@@ -139,9 +148,38 @@ function render(){
   renderOrders();renderProds();renderCats();renderClis();renderCfg();loadCups();
 }
 
+/* períodos (pelo horário deste aparelho); a semana começa no domingo */
+const day0=d=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
+function range(per){
+  const t=day0(new Date()),d=n=>new Date(t.getFullYear(),t.getMonth(),t.getDate()+n);
+  switch(per){
+    case 'hoje':return [t,d(1)];
+    case 'ontem':return [d(-1),t];
+    case 'semana':return [d(-t.getDay()),d(7-t.getDay())];
+    case 'mes':return [new Date(t.getFullYear(),t.getMonth(),1),new Date(t.getFullYear(),t.getMonth()+1,1)];
+    case 'mespassado':return [new Date(t.getFullYear(),t.getMonth()-1,1),new Date(t.getFullYear(),t.getMonth(),1)];
+    case 'custom':{const f=$('fFrom').value,to=$('fTo').value;return [f?new Date(f+'T00:00'):new Date(0),to?new Date(new Date(to+'T00:00').getTime()+864e5):new Date(8.64e15)]}
+  }
+  return null;
+}
+const inRange=(o,r)=>!r||(o.created_at>=r[0].getTime()&&o.created_at<r[1].getTime());
+const sales=a=>a.filter(o=>o.status!=='Cancelado');
+const plural=n=>`${n} ${n===1?'venda':'vendas'}`;
+function renderSum(){
+  const per=$('fPer').value;
+  $('sumbar').innerHTML=[['hoje','Hoje'],['ontem','Ontem'],['semana','Esta semana'],['mes','Este mês']].map(([k,l])=>{
+    const v=sales(S.orders).filter(o=>inRange(o,range(k)));
+    return `<button type="button" class="sum ${per===k?'on':''}" data-per="${k}"><span>${l}: ${plural(v.length)}</span><b>${brl(v.reduce((a,o)=>a+o.total_cents,0))}</b></button>`}).join('');
+}
 function renderOrders(){
-  const q=$('q').value.toLowerCase(),fs=$('fStatus').value;
-  const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[num(o.code),o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)||o.code===q.replace(/^#/,'')));
+  renderSum();
+  const q=$('q').value.toLowerCase().trim(),fs=$('fStatus').value,fp=$('fPay').value,fo=$('fOrig').value,r=range($('fPer').value);
+  const hay=o=>[num(o.code),o.name,o.whatsapp,o.email,o.coupon,...o.items.flatMap(i=>[i.name,i.size,i.sku])].join(' ').toLowerCase();
+  const list=S.orders.filter(o=>(!fs||o.status===fs)&&inRange(o,r)&&(!fo||(o.origin||'site')===fo)
+    &&(!fp||(fp==='aberto'?o.due_cents>0:o.pay===fp))
+    &&(!q||hay(o).includes(q)||o.code===q.replace(/^#/,'')));
+  const ok=sales(list);
+  $('sumfoot').textContent=list.length?`${plural(ok.length)} · ${brl(ok.reduce((a,o)=>a+o.total_cents,0))}${ok.length!==list.length?` (${list.length-ok.length} cancelado${list.length-ok.length>1?'s':''} fora da conta)`:''}`:'';
   $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a>${o.origin==='painel'?'<div class="small">venda no painel</div>':''}${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
@@ -336,6 +374,10 @@ async function saveOrder(){
   });
 }
 $('fStatus').addEventListener('change',()=>S&&renderOrders());
+for(const id of['fPay','fOrig','fFrom','fTo'])$(id).addEventListener('change',()=>S&&renderOrders());
+$('fPer').addEventListener('change',()=>{const c=$('fPer').value==='custom';$('perFrom').hidden=$('perTo').hidden=!c;S&&renderOrders()});
+// clicar num resumo filtra o período (clicar de novo tira o filtro)
+$('sumbar').addEventListener('click',e=>{const b=e.target.closest('[data-per]');if(!b)return;$('fPer').value=$('fPer').value===b.dataset.per?'':b.dataset.per;$('perFrom').hidden=$('perTo').hidden=true;renderOrders()});
 setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
 const tabFromHash=()=>{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ped')};
 if(location.hash)tabFromHash();
