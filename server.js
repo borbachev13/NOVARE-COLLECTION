@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'coupon', "TEXT NOT NULL DEFAULT ''");        // cupom usado
   add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
+  add('customers', 'free_label', 'INTEGER NOT NULL DEFAULT 0'); // cliente que não paga a taxa do envio com etiqueta
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
   add('customers', 'reset_hash', "TEXT NOT NULL DEFAULT ''");  // link de nova senha: só o hash do código fica guardado
   add('customers', 'reset_exp', 'INTEGER NOT NULL DEFAULT 0');  // validade do link
@@ -384,7 +385,8 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
   if (delivery === 'etiqueta') {
     const l = db.prepare("SELECT * FROM labels WHERE id=? AND customer_id=? AND order_code=''").get(String(labelId), c.id);
     if (!l) bad('Anexe o PDF da etiqueta de envio');
-    ship = Math.max(0, +getCfg().label_fee || 0) * lines.reduce((a, l) => a + l.qty, 0); // taxa por bolsa
+    const free = db.prepare('SELECT free_label FROM customers WHERE id=?').get(c.id)?.free_label;
+    ship = free ? 0 : Math.max(0, +getCfg().label_fee || 0) * lines.reduce((a, l) => a + l.qty, 0); // taxa por bolsa
   }
   const discount = cp ? cp.discount : 0, total = subtotal - discount + ship;
   const code = newCode();
@@ -408,7 +410,7 @@ const routes = {
   'GET /api/store': req => {
     const c = getCfg(), me = getCustomer(req);
     return {
-      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: +c.label_fee || 0, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
+      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: me?.free_label ? 0 : +c.label_fee || 0, label_free: !!me?.free_label, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
       me: me ? (() => { const st = me.fiado ? fiadoState(me.id) : null, blocked = !!(st && st.overdue_cents);
         return { name: me.name, fiado: !!me.fiado && !blocked, fiado_block: blocked ? { cents: st.overdue_cents, due: st.overdue_since } : null }; })() : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
@@ -595,7 +597,7 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.reset_at,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.free_label,c.reset_at,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
       (SELECT COALESCE(SUM(CASE WHEN o.paid=1 THEN o.total_cents ELSE MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code)) END),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') spent,
@@ -746,7 +748,8 @@ const routes = {
   'PATCH /api/admin/customers': async req => {
     const b = await readJson(req), id = Math.floor(+b.id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
-    db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
+    if (b.fiado !== undefined) db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
+    if (b.free_label !== undefined) db.prepare('UPDATE customers SET free_label=? WHERE id=?').run(b.free_label ? 1 : 0, id);
     return { ok: true };
   },
 

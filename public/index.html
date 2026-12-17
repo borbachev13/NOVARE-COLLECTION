@@ -551,7 +551,7 @@ function renderCart(){
   }
   if(b.querySelector('#checkout'))return; // não refaz o formulário enquanto a pessoa digita
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
-   <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)} por bolsa)`:''}</label></div></div>
+   <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)} por bolsa)`:store.cfg.label_free?' (sem custo para você)':''}</label></div></div>
    <div id="dlvRet" ${delivery==='retirada'?'':'hidden'}>${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
      <p class="small">Avisamos pelo WhatsApp quando o pedido estiver pronto para retirar.</p></div>
    <div id="dlvEtq" class="pickup" ${delivery==='etiqueta'?'':'hidden'}><b>Envio com a sua etiqueta</b>
