@@ -759,9 +759,25 @@ const routes = {
   'PATCH /api/admin/customers': async req => {
     const b = await readJson(req), id = Math.floor(+b.id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
-    if (b.fiado !== undefined) db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
-    if (b.free_label !== undefined) db.prepare('UPDATE customers SET free_label=? WHERE id=?').run(b.free_label ? 1 : 0, id);
-    if (b.cycle !== undefined) db.prepare('UPDATE customers SET cycle=? WHERE id=?').run(b.cycle === 'mensal' ? 'mensal' : 'semanal', id);
+    tx(() => {
+      if (b.name !== undefined) db.prepare('UPDATE customers SET name=? WHERE id=?').run(str(b.name, 120, true, 'nome'), id);
+      if (b.whatsapp !== undefined) {
+        const w = str(b.whatsapp, 30, true, 'WhatsApp');
+        if (!/\d{10,}/.test(w.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
+        const same = byPhone(w);
+        if (same && same.id !== id) throw new HttpError(409, `Já existe um cliente com esse WhatsApp: ${same.name}`);
+        db.prepare('UPDATE customers SET whatsapp=? WHERE id=?').run(w, id);
+      }
+      if (b.email !== undefined) {
+        const e = str(b.email, 120, false).toLowerCase();
+        if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) bad('E-mail inválido');
+        if (e && db.prepare('SELECT 1 FROM customers WHERE email=? AND id<>?').get(e, id)) bad('Já existe um cliente com esse e-mail');
+        db.prepare('UPDATE customers SET email=? WHERE id=?').run(e || `cliente-${id}${NO_EMAIL}`, id);
+      }
+      if (b.fiado !== undefined) db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
+      if (b.free_label !== undefined) db.prepare('UPDATE customers SET free_label=? WHERE id=?').run(b.free_label ? 1 : 0, id);
+      if (b.cycle !== undefined) db.prepare('UPDATE customers SET cycle=? WHERE id=?').run(b.cycle === 'mensal' ? 'mensal' : 'semanal', id);
+    });
     return { ok: true };
   },
 
@@ -1076,7 +1092,7 @@ function serveShop(req, res, pathname) {
 }
 
 const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta|nova-senha)$/;
-const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html', '/painel/venda': 'venda.html' };
+const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html', '/painel/venda': 'venda.html', '/painel/cliente': 'cliente.html' };
 function serveStatic(req, res, pathname) {
   let m;
   if ((m = THUMB_RE.exec(pathname))) { // miniatura; se ainda não existir, vai a foto original

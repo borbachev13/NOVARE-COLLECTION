@@ -566,3 +566,12 @@ th{font-weight:500}
 /* cobrança semanal */
 .cobtot{display:flex;gap:24px;flex-wrap:wrap;font-size:15px}
 .cobtot b{font-family:var(--serif);font-size:22px;margin-left:6px}
+/* lista de clientes enxuta + página do cliente */
+tr.clirow{cursor:pointer}
+tr.clirow:hover td{background:rgba(148,105,44,.06)}
+tr.clirow td.go{color:var(--gold2);font-weight:600;white-space:nowrap;text-align:right}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.cstats{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.cstats>div{border-top:2px solid var(--line);padding-top:8px;min-width:160px;display:grid}
+.cstats b{font-family:var(--serif);font-size:30px;font-weight:600}
+.cstats span{font-size:14px;opacity:.8}
