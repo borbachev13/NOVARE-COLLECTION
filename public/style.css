@@ -478,3 +478,26 @@ a.btn.ready{background:var(--gold2);border-color:var(--gold2)}
 .lb{background:var(--cocoa)}
 .lb-x{background:var(--ivory);color:var(--cocoa);border-color:var(--ivory)}
 .lb-hint{color:#cbbba5}
+
+/* letras mais grossas */
+body{font-weight:400;font-size:16.5px}
+b,strong{font-weight:600}
+h1,h2,h3,.disp{font-weight:600}
+h1{font-weight:600}
+.hero h1{font-weight:500}
+.pd-info h1{font-weight:600}
+header .logo{font-weight:600}
+button,.btn{font-weight:500}
+label{font-weight:500;color:#5e5146}
+label.check{font-weight:400}
+.small,.note{color:#5e5146}
+.lbl{font-weight:500;color:#5e5146}
+.price{font-weight:500}
+.card h3{font-weight:600}
+.clock b,.kpis b,.code,.tot .big,.fiadobox .big{font-weight:600}
+.steps b{font-weight:600}
+.tag,.live,.chips a,.sizes button,.tabs button,.tabs a,.radio label,.pill{font-weight:500}
+input,select,textarea{font-weight:400}
+th{font-weight:500}
+.toast{font-weight:400}
+.hero h1{font-weight:600}@media(max-width:480px){header .logo{font-size:15px;font-weight:700}}
