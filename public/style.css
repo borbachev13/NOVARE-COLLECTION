@@ -580,3 +580,8 @@ tr.clirow td.go{color:var(--gold2);font-weight:600;white-space:nowrap;text-align
 .waask>div{flex:1 1 180px}
 .waask .btn,.waask button{min-height:40px}
 @media(max-width:600px){.waask{left:12px;right:12px;bottom:12px;max-width:none}}
+/* QR Code do PIX: só em telas maiores (no celular, o copia e cola é mais prático) */
+.pixqr{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:6px 0}
+.pixqr svg{flex:none;width:196px;height:196px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:6px}
+.pixqr .small{flex:1 1 180px;max-width:260px}
+@media(max-width:700px){.pixqr{display:none}}
