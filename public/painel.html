@@ -369,7 +369,8 @@ document.addEventListener('change',async e=>{
     return;
   }
   if(t.dataset.st){
-    try{await api('/api/admin/orders',{method:'PATCH',body:{code:t.dataset.st,status:t.value}});toast(`${t.dataset.st}: ${t.value}`);load()}
+    try{await api('/api/admin/orders',{method:'PATCH',body:{code:t.dataset.st,status:t.value}});
+      toast(`${num(t.dataset.st)}: ${t.value}`);const o=S.orders.find(x=>x.code===t.dataset.st);if(o)askWa({...o,status:t.value},S.cfg);load()}
     catch(err){toast(err.message);load()}
   }
 });

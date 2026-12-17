@@ -575,3 +575,8 @@ tr.clirow td.go{color:var(--gold2);font-weight:600;white-space:nowrap;text-align
 .cstats>div{border-top:2px solid var(--line);padding-top:8px;min-width:160px;display:grid}
 .cstats b{font-family:var(--serif);font-size:30px;font-weight:600}
 .cstats span{font-size:14px;opacity:.8}
+/* aviso "avisar no WhatsApp" depois de mudar o status */
+.waask{position:fixed;right:20px;bottom:20px;z-index:70;display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;max-width:min(460px,calc(100vw - 40px));background:var(--ivory,#fffdf9);color:var(--cocoa,#2a1d16);border:2px solid var(--gold,#c49a58);border-radius:14px;padding:14px 16px;box-shadow:0 10px 30px rgba(42,29,22,.25)}
+.waask>div{flex:1 1 180px}
+.waask .btn,.waask button{min-height:40px}
+@media(max-width:600px){.waask{left:12px;right:12px;bottom:12px;max-width:none}}

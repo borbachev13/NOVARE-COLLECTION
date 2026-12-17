@@ -46,6 +46,34 @@ function readyLink(o,cfg){
     :`Oi, ${first}! Seu pedido ${num(o.code)} está pronto para retirada.${pickup?` Local e horário: ${pickup}.`:''} É só informar o número do pedido.${fiado} Valeu pela compra!`;
   return `https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
 }
+/* Mensagem de WhatsApp para o status atual do pedido (aparece quando você muda o status). */
+function statusLink(o,cfg){
+  const w=String(o.whatsapp||'').replace(/\D/g,'');if(w.length<10)return '';
+  const first=String(o.name||'').split(' ')[0],n=num(o.code),etq=o.delivery==='etiqueta';
+  const due=o.paid?0:(o.total_cents||0)-(o.paid_cents||0);let msg='';
+  switch(o.status){
+    case 'Pronto para retirada':case 'Enviado':return readyLink({...o,delivery:o.status==='Enviado'?'etiqueta':'retirada'},cfg);
+    case 'Aguardando pagamento':{
+      if(!(due>0))return '';
+      const pix=cfg.pix&&due>0&&typeof pixCode==='function'?pixCode({key:cfg.pix,name:cfg.pix_name||cfg.name,city:cfg.pix_city,cents:due,txid:'PED'+o.code}):'';
+      msg=`Oi, ${first}! Seu pedido ${n} está aguardando o pagamento de ${brl(due)}.${pix?`\n\nPIX copia e cola (já com o valor):\n${pix}\n\n`:' '}Assim que cair, a gente ${etq?'prepara o envio':'separa tudo'}. Depois de pagar, me manda o comprovante.`;break}
+    case 'Pago':msg=`Oi, ${first}! Pagamento do pedido ${n} confirmado. ${etq?'Já vamos preparar o envio com a sua etiqueta.':'Já estamos separando a sua bolsa; aviso quando estiver pronta para retirar.'}`;break;
+    case 'Retirado':msg=`Oi, ${first}! Pedido ${n} retirado. Obrigado pela compra e boas vendas!`;break;
+    case 'Cancelado':msg=`Oi, ${first}! O pedido ${n} foi cancelado. Se foi engano ou tiver alguma dúvida, é só me chamar.`;break;
+    default:return '';
+  }
+  return `https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
+}
+// Aviso no canto da tela depois de mudar o status: um botão para avisar o cliente no WhatsApp.
+function askWa(o,cfg){
+  const url=statusLink(o,cfg);let el=document.getElementById('waAsk');
+  if(!url){el?.remove();return}
+  if(!el){el=document.createElement('div');el.id='waAsk';el.className='waask';el.setAttribute('role','status');document.body.appendChild(el)}
+  el.innerHTML=`<div><b>Pedido ${esc(num(o.code))}: ${esc(o.status)}</b><div class="small">Quer avisar ${esc(String(o.name||'').split(' ')[0])}?</div></div>
+    <a class="btn ready" href="${url}" target="_blank" rel="noopener">Avisar no WhatsApp</a><button type="button" class="ghost" aria-label="Fechar">Agora não</button>`;
+  el.querySelector('a').addEventListener('click',()=>setTimeout(()=>el.remove(),300));
+  el.querySelector('button').addEventListener('click',()=>el.remove());
+}
 const canReady=o=>!['Retirado','Enviado','Cancelado'].includes(o.status)||(o.delivery==='etiqueta'&&o.status==='Enviado');
 // Status que o aviso marca: envio com etiqueta vira "Enviado"; retirada vira "Pronto para retirada".
 const readyStatus=o=>o.delivery==='etiqueta'?'Enviado':'Pronto para retirada';

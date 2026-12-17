@@ -123,7 +123,7 @@ $('delOrder').addEventListener('click',async()=>{
 });
 // O botão abre o WhatsApp do cliente (link normal) e marca o pedido como pronto.
 $('readyBtn').addEventListener('click',()=>{if(O.status!==readyStatus(O))patch({status:readyStatus(O)},readyStatus(O)==='Enviado'?'Pedido marcado como enviado':'Pedido pronto para retirada')});
-$('status').addEventListener('change',e=>patch({status:e.target.value},`Status: ${e.target.value}`));
+$('status').addEventListener('change',async e=>{const st=e.target.value;await patch({status:st},`Status: ${st}`);if(O&&O.status===st)askWa(O,S.cfg)});
 load();
 }
 </script>
