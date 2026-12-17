@@ -52,6 +52,7 @@
     </div>
 
     <div id="pCli" hidden>
+      <div class="fiadosum" id="fiadoSum" hidden></div>
       <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label></div>
       <p class="note"><b>Fiado:</b> marque “Liberado” para o cliente poder escolher fiado no checkout. Os outros só veem PIX. A coluna mostra quanto cada um deve.</p>
       <p class="note">Se um cliente esquecer a senha, clique em “Senha provisória” e mande a senha gerada para ele pelo WhatsApp. Depois ele pode trocar em “Minha conta”.</p>
@@ -141,12 +142,16 @@ function renderProds(){
    :'<p>Nenhum produto ainda. Clique em “Adicionar produto” para cadastrar a primeira bolsa.</p>';
 }
 function renderClis(){
+  const debt=S.customers.filter(c=>c.owed>0).sort((a,b)=>b.owed-a.owed);
+  $('fiadoSum').hidden=!debt.length;
+  $('fiadoSum').innerHTML=debt.length?`<div><b class="owe" style="font-size:24px">${brl(debt.reduce((a,c)=>a+c.owed,0))}</b> de fiado em aberto · ${debt.length} ${debt.length===1?'cliente':'clientes'}</div>
+    <div class="fiadolist">${debt.map(c=>`<a href="/painel/fiado?id=${c.id}">${esc(c.name)} · <b>${brl(c.owed)}</b></a>`).join('')}</div>`:'';
   const q=$('qc').value.toLowerCase();
   const list=S.customers.filter(c=>!q||[c.name,c.email,c.whatsapp].join(' ').toLowerCase().includes(q));
   $('clis').innerHTML=list.length?list.map(c=>{const wa=c.whatsapp.replace(/\D/g,'');return `<tr><td><b>${esc(c.name)}</b><div class="small">desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}</div></td>
    <td>${esc(c.email)}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
    <td>${c.orders}</td><td>${brl(c.spent)}</td>
-   <td><label class="check"><input type="checkbox" data-fiado="${c.id}" ${c.fiado?'checked':''}> Liberado</label>${c.owed?`<div class="small owe">Deve ${brl(c.owed)}</div>`:''}</td>
+   <td><label class="check"><input type="checkbox" data-fiado="${c.id}" ${c.fiado?'checked':''}> Liberado</label>${c.owed?`<div class="small owe">Deve ${brl(c.owed)}</div>`:''}${c.fiado||c.owed?`<a class="small" href="/painel/fiado?id=${c.id}">Ver fiado</a>`:''}</td>
    <td><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></td></tr>`}).join('')
    :`<tr><td colspan="6">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
 }

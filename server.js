@@ -387,6 +387,14 @@ const routes = {
   },
 
   // Libera ou bloqueia o fiado de um cliente.
+  // Quita de uma vez todo o fiado em aberto de um cliente.
+  'POST /api/admin/customers/settle': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+    const r = db.prepare("UPDATE orders SET paid=1 WHERE customer_id=? AND pay='Fiado' AND paid=0 AND status<>'Cancelado'").run(id);
+    return { ok: true, orders: Number(r.changes) };
+  },
+
   'PATCH /api/admin/customers': async req => {
     const b = await readJson(req), id = Math.floor(+b.id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
@@ -630,7 +638,7 @@ function serveShop(req, res, pathname) {
 }
 
 const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta)$/;
-const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html' };
+const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html' };
 function serveStatic(req, res, pathname) {
   let m;
   if ((m = THUMB_RE.exec(pathname))) { // miniatura; se ainda não existir, vai a foto original

@@ -97,6 +97,7 @@
 <main id="vConta" hidden>
   <section class="band"><div class="wrap">
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="contaTitle">Minha conta</h1><button class="ghost" id="logoutBtn">Sair</button></div>
+    <div id="myFiado"></div>
     <h2>Meus pedidos</h2>
     <div id="myOrders"><p class="small">Carregando…</p></div>
     <details class="box"><summary>Meus dados</summary>
@@ -321,6 +322,14 @@ async function renderConta(){
   try{account=await api('/api/conta')}catch(e){if(e.status===401){await load();nav('/entrar?volta=/conta')}else $('myOrders').textContent='Não foi possível carregar seus pedidos.';return}
   const me=account.me;$('contaTitle').textContent=`Olá, ${me.name.split(' ')[0]}`;
   $('meName').value=me.name;$('meWa').value=me.whatsapp;$('meEmail').value=me.email;
+  // Resumo do fiado: o que está em aberto, o total e a chave PIX.
+  const fo=account.orders.filter(o=>o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado').sort((a,b)=>a.created_at-b.created_at);
+  const ft=fo.reduce((a,o)=>a+o.total_cents,0),d=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  const fwa=(account.whatsapp||'').replace(/\D/g,'');
+  $('myFiado').innerHTML=fo.length?`<section class="fiadobox"><div class="lbl">Seu fiado em aberto</div><div class="big owe">${brl(ft)}</div>
+    <ul>${fo.map(o=>`<li><span>Pedido ${esc(num(o.code))} · ${d(o.created_at)}<span class="small"> · ${o.items.map(i=>`${i.qty}x ${esc(i.name)}`).join(', ')}</span></span><b>${brl(o.total_cents)}</b></li>`).join('')}</ul>
+    ${account.pix?`<div class="small">Para pagar por PIX, use a chave abaixo e mande o comprovante para a loja.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div>`:''}
+    ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
     const fi=o.pay==='Fiado',steps=fi?STEP_FIADO:STEP,si=fi?fiadoIdx(o.status):STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
     return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">Pedido ${esc(num(o.code))}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>

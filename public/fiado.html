@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Fiado · Painel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/painel">PAINEL</a>
+  <a class="btn ghost" href="/painel#clientes" style="color:inherit;border-color:currentColor">Voltar aos clientes</a>
+</header>
+<main class="band"><div class="wrap">
+  <p class="small" id="loading">Carregando…</p>
+  <div id="app" hidden>
+    <h1 id="title" style="font-size:clamp(34px,5vw,52px)"></h1>
+    <div class="small" id="contact"></div>
+    <div class="od" style="margin-top:20px">
+      <section class="card2">
+        <h2>Em aberto</h2>
+        <div id="open"></div>
+      </section>
+      <div style="display:grid;gap:20px">
+        <section class="card2">
+          <h2>Total devido</h2>
+          <div class="owe" id="total" style="font-size:40px;font-family:Anton,Impact,sans-serif;font-weight:400;line-height:1.1"></div>
+          <div class="small" id="since"></div>
+          <a class="btn ready" id="send" target="_blank" rel="noopener">Enviar resumo pelo WhatsApp</a>
+          <button class="ghost" id="settle">Marcar tudo como pago</button>
+          <p class="small">“Enviar resumo” abre o WhatsApp do cliente com a lista dos pedidos em aberto, o total e a sua chave PIX. Você revisa antes de enviar.</p>
+        </section>
+        <section class="card2"><h2>Já quitado</h2><div id="paid"></div></section>
+      </div>
+    </div>
+  </div>
+</div></main>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script>
+{
+const id=+new URLSearchParams(location.search).get('id');
+let S=null,C=null;
+const date=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'});
+const itemTxt=i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`;
+async function load(){
+  try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
+  C=S.customers.find(c=>c.id===id);
+  if(!C){$('loading').textContent='Cliente não encontrado.';return}
+  $('loading').hidden=true;$('app').hidden=false;render();
+}
+function render(){
+  const mine=S.orders.filter(o=>o.customer_id===C.id&&o.pay==='Fiado'&&o.status!=='Cancelado');
+  const open=mine.filter(o=>!o.paid).sort((a,b)=>a.created_at-b.created_at),done=mine.filter(o=>o.paid);
+  const total=open.reduce((a,o)=>a+o.total_cents,0);
+  document.title=`Fiado de ${C.name} · Painel`;
+  $('title').textContent=`Fiado de ${C.name}`;
+  $('contact').textContent=`${C.whatsapp} · ${C.email} · fiado ${C.fiado?'liberado':'bloqueado'}`;
+  $('total').textContent=brl(total);$('total').classList.toggle('owe',total>0);
+  $('since').textContent=open.length?`${open.length} ${open.length===1?'pedido':'pedidos'} em aberto, o mais antigo de ${date(open[0].created_at)}`:'Nada em aberto.';
+  $('open').innerHTML=open.length?`<table><thead><tr><th>Pedido</th><th>Itens</th><th>Valor</th><th></th></tr></thead><tbody>${open.map(o=>`<tr>
+    <td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a><div class="small">${date(o.created_at)} · ${esc(o.status)}</div></td>
+    <td>${o.items.map(i=>esc(itemTxt(i))).join('<br>')}</td><td><b>${brl(o.total_cents)}</b></td>
+    <td><button class="ghost mini" data-pay="${esc(o.code)}">Pago</button></td></tr>`).join('')}</tbody></table>`:'<p>Nenhum fiado em aberto.</p>';
+  $('paid').innerHTML=done.length?done.sort((a,b)=>b.created_at-a.created_at).map(o=>`<div class="small"><a href="/painel/pedido?code=${encodeURIComponent(o.code)}">${esc(num(o.code))}</a> · ${date(o.created_at)} · ${brl(o.total_cents)}</div>`).join(''):'<p class="small">Nenhum fiado quitado ainda.</p>';
+  const w=C.whatsapp.replace(/\D/g,'');
+  const msg=[`Oi, ${C.name.split(' ')[0]}! Segue o resumo do seu fiado na ${S.cfg.name}:`,'',
+    ...open.map(o=>`• Pedido ${num(o.code)} (${date(o.created_at)}): ${o.items.map(itemTxt).join(', ')} · ${brl(o.total_cents)}`),'',
+    `*Total em aberto: ${brl(total)}*`,S.cfg.pix?`Para pagar por PIX, a chave é ${S.cfg.pix}.`:'','Qualquer dúvida, é só chamar!'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
+  $('send').hidden=!open.length||w.length<10;$('send').href=`https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
+  $('settle').hidden=!open.length;
+}
+async function act(fn,msg){try{await fn();toast(msg);await load()}catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.pay)act(()=>api('/api/admin/orders',{method:'PATCH',body:{code:b.dataset.pay,paid:true}}),`Pedido ${num(b.dataset.pay)} marcado como pago`);
+  if(b.id==='settle'&&confirm(`Marcar todo o fiado de ${C.name} (${$('total').textContent}) como pago?`))act(()=>api('/api/admin/customers/settle',{method:'POST',body:{id:C.id}}),'Fiado quitado');
+});
+load();
+}
+</script>
+</body>
+</html>

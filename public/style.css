@@ -241,3 +241,12 @@ header .btn.ghost.hbtn{color:var(--bg);border-color:var(--bg)}
 .acts2{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 a.btn.ready{background:#1f9d55;border-color:#1f9d55;color:#fff}
 a.btn.mini{min-height:36px;padding:0 12px;font-size:14px}
+/* resumo do fiado */
+.fiadosum{border:2px solid var(--red);border-radius:16px;padding:14px 16px;display:grid;gap:10px;margin-bottom:16px}
+.fiadolist{display:flex;gap:8px;flex-wrap:wrap}
+.fiadolist a{text-decoration:none;border:2px solid var(--line);border-radius:999px;padding:6px 14px}
+.fiadobox{border:2px solid var(--red);border-radius:16px;padding:16px;display:grid;gap:10px;margin:8px 0 24px}
+.fiadobox .big{font-family:Anton,Impact,sans-serif;font-size:40px;line-height:1.1}
+.fiadobox ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.fiadobox li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.fiadobox li>span{min-width:0;flex:1}.fiadobox li>b{white-space:nowrap;flex:none}
