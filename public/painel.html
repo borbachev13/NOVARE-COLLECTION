@@ -37,6 +37,7 @@
     </div>
 
     <div id="pPed">
+      <div class="bar" style="justify-content:flex-end;margin-bottom:4px"><a class="btn" href="/painel/venda">Nova venda</a></div>
       <div class="bar">
         <label>Buscar<input id="q" placeholder="Número do pedido, nome ou WhatsApp"></label>
         <label>Status<select id="fStatus"><option value="">Todos</option></select></label>
@@ -55,7 +56,7 @@
       <div class="fiadosum" id="fiadoSum" hidden></div>
       <div class="bar"><label style="flex:1 1 260px">Buscar cliente<input id="qc" placeholder="Nome, e-mail ou WhatsApp"></label></div>
       <p class="note"><b>Fiado:</b> marque “Liberado” para o cliente poder escolher fiado no checkout. Os outros só veem PIX. A coluna mostra quanto cada um deve.</p>
-      <p class="note">Se um cliente esquecer a senha, clique em “Senha provisória” e mande a senha gerada para ele pelo WhatsApp. Depois ele pode trocar em “Minha conta”.</p>
+      <p class="note">Se um cliente esquecer a senha (ou foi cadastrado por você aqui, sem e-mail), clique em “Senha provisória” e mande pelo WhatsApp: ele entra no site com o WhatsApp e essa senha, e depois pode trocar em “Minha conta”.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Pedidos</th><th>Comprou</th><th>Fiado</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
     </div>
 
@@ -122,7 +123,7 @@ function render(){
 function renderOrders(){
   const q=$('q').value.toLowerCase(),fs=$('fStatus').value;
   const list=S.orders.filter(o=>(!fs||o.status===fs)&&(!q||[num(o.code),o.name,o.whatsapp,o.email].join(' ').toLowerCase().includes(q)||o.code===q.replace(/^#/,'')));
-  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a>${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
+  $('orders').innerHTML=list.length?list.map(o=>`<tr><td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a>${o.origin==='painel'?'<div class="small">venda no painel</div>':''}${o.tracking?`<div class="small">Rastreio ${esc(o.tracking)}</div>`:''}</td>
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
    <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay==='WhatsApp'?'Combinado':o.pay)}${o.status==='Cancelado'?'':o.paid?'<div class="small">pago</div>':o.paid_cents?`<div class="small ${o.pay==='Fiado'?'owe':''}">parcial: falta ${brl(o.due_cents)}</div>`:`<div class="small ${o.pay==='Fiado'?'owe':''}">${o.pay==='Fiado'?'em aberto':'não pago'}</div>`}</td>
@@ -151,10 +152,10 @@ function renderClis(){
   const q=$('qc').value.toLowerCase();
   const list=S.customers.filter(c=>!q||[c.name,c.email,c.whatsapp].join(' ').toLowerCase().includes(q));
   $('clis').innerHTML=list.length?list.map(c=>{const wa=c.whatsapp.replace(/\D/g,'');return `<tr><td><b>${esc(c.name)}</b><div class="small">desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}</div></td>
-   <td>${esc(c.email)}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
+   <td>${c.email?esc(c.email):'<span class="small">sem e-mail</span>'}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
    <td>${c.orders}</td><td>${brl(c.spent)}</td>
    <td><label class="check"><input type="checkbox" data-fiado="${c.id}" ${c.fiado?'checked':''}> Liberado</label>${c.owed?`<div class="small owe">Deve ${brl(c.owed)}</div>`:''}${c.fiado||c.owed?`<a class="small" href="/painel/fiado?id=${c.id}">Ver fiado</a>`:''}</td>
-   <td><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></td></tr>`}).join('')
+   <td class="acts2"><a class="btn mini ghost" href="/painel/venda?cliente=${c.id}">Nova venda</a><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></td></tr>`}).join('')
    :`<tr><td colspan="6">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
 }
 function renderCats(){

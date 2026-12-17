@@ -17,6 +17,11 @@ const STORAGE_OK = !ON_RAILWAY || !!RAILWAY_VOLUME;
 const UPLOADS = path.join(DATA_DIR, 'uploads');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
+// Domínio próprio: com CANONICAL_HOST=www.seudominio.com.br, quem abrir outro endereço
+// (por exemplo o do Railway) é levado para ele.
+const CANONICAL_HOST = (process.env.CANONICAL_HOST || '').trim().toLowerCase();
+// Clientes criados no painel sem e-mail recebem um e-mail interno, que nunca aparece.
+const NO_EMAIL = '@sem-email.novare';
 const PUBLIC = path.join(__dirname, 'public');
 // A loja só trabalha com retirada (não envia).
 const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Cancelado'];
@@ -79,6 +84,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('order_items', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0'); // custo no momento da venda
   add('orders', 'customer_id', 'INTEGER');
   add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio (pedidos antigos)
+  add('orders', 'origin', "TEXT NOT NULL DEFAULT 'site'");    // 'site' ou 'painel' (venda manual)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
   if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
@@ -208,7 +214,7 @@ function getCustomer(req) {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(+id);
   return c && sameSig(sig, cliSig(c, exp)) ? c : null;
 }
-const publicCustomer = c => { const { pass, ...rest } = c; return rest; };
+const publicCustomer = c => { const { pass, ...rest } = c; return { ...rest, email: String(c.email).endsWith('@sem-email.novare') ? '' : c.email }; };
 
 // Limite de tentativas de senha por IP (painel e clientes).
 const tries = new Map();
@@ -253,10 +259,39 @@ function changeStock(code, dir) { // dir -1 devolve, +1 retira
   for (const i of db.prepare('SELECT * FROM order_items WHERE order_code=?').all(code))
     db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE MAX(0,qty-?) END, sold=MAX(0,sold+?) WHERE product_id=? AND size=?').run(dir * i.qty, dir * i.qty, i.product_id, i.size);
 }
-function readContact(b) {
-  const c = { name: str(b.name, 120, true, 'nome'), whatsapp: str(b.whatsapp, 30, true, 'WhatsApp'), email: str(b.email, 120, true, 'e-mail').toLowerCase() };
+// WhatsApp comparado só pelos números, sem o 55 do Brasil.
+const phoneKey = w => { let d = String(w || '').replace(/\D/g, ''); if (d.length > 11 && d.startsWith('55')) d = d.slice(2); return d; };
+const byPhone = w => { const k = phoneKey(w); return k.length >= 10 ? db.prepare('SELECT * FROM customers').all().find(c => phoneKey(c.whatsapp) === k) : null; };
+const noEmail = c => String(c.email).endsWith(NO_EMAIL);
+
+// Cria um pedido (loja ou venda manual). items: [{id,size,qty,price_cents?}]. Precisa estar dentro de tx().
+function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin = false }) {
+  if (!items.length) bad('Nenhum item no pedido');
+  const lines = [];
+  for (const it of items.slice(0, 30)) {
+    const qty = Math.floor(+it.qty);
+    if (!(qty >= 1 && qty <= (admin ? 999 : 20))) bad('Quantidade inválida');
+    const p = db.prepare(`SELECT * FROM products WHERE id=? ${admin ? '' : 'AND active=1'}`).get(+it.id);
+    const s = p && db.prepare('SELECT * FROM stock WHERE product_id=? AND size=?').get(p.id, String(it.size));
+    if (!p || !s) bad('Produto indisponível. Recarregue a página.');
+    if (!s.unlimited && s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
+    // Na venda manual o preço pode ser ajustado (desconto); na loja vale sempre o preço do produto.
+    const price = admin && it.price_cents !== undefined && it.price_cents !== '' ? Math.max(0, Math.round(+it.price_cents)) : p.price_cents;
+    db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE qty-? END, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
+    lines.push({ product_id: p.id, name: p.name, size: s.size, sku: s.sku, qty, price_cents: price, cost_cents: p.cost_cents });
+  }
+  const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
+  const code = newCode();
+  db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', PICKUP, pay, 0, total, status, c.id, origin);
+  for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
+  return { code, total, lines };
+}
+
+function readContact(b, emailOptional = false) {
+  const c = { name: str(b.name, 120, true, 'nome'), whatsapp: str(b.whatsapp, 30, true, 'WhatsApp'), email: str(b.email, 120, !emailOptional, 'e-mail').toLowerCase() };
   if (!/\d{10,}/.test(c.whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) bad('E-mail inválido');
+  if ((c.email || !emailOptional) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) bad('E-mail inválido');
   return c;
 }
 
@@ -280,25 +315,10 @@ const routes = {
     // PIX para todos; fiado só para quem você liberou na aba Clientes.
     if (b.pay === 'Fiado' && !me.fiado) throw new HttpError(403, 'Fiado não está liberado para a sua conta');
     const pay = b.pay === 'Fiado' ? 'Fiado' : 'PIX';
-    const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
+    const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
-      const lines = [];
-      for (const it of items) {
-        const qty = Math.floor(+it.qty);
-        if (!(qty >= 1 && qty <= 20)) bad('Quantidade inválida');
-        const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(+it.id);
-        const s = p && db.prepare('SELECT * FROM stock WHERE product_id=? AND size=?').get(p.id, String(it.size));
-        if (!p || !s) bad('Produto indisponível. Recarregue a página.');
-        if (!s.unlimited && s.qty < qty) throw new HttpError(409, `Estoque acabou: ${p.name} (${s.size}). Restam ${s.qty}.`);
-        db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE qty-? END, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
-        lines.push({ product_id: p.id, name: p.name, size: s.size, sku: s.sku, qty, price_cents: p.price_cents, cost_cents: p.cost_cents });
-      }
-      const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
-      const code = newCode();
-      db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(code, Date.now(), me.name, me.whatsapp, me.email, '', PICKUP, pay, 0, total, STATUS[0], me.id);
-      for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
+      const { code, total, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
       return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
@@ -311,6 +331,13 @@ const routes = {
     const pw = String(b.password || '');
     if (pw.length < 6) bad('A senha precisa ter pelo menos 6 caracteres');
     if (db.prepare('SELECT 1 FROM customers WHERE email=?').get(c.email)) throw new HttpError(409, 'Já existe uma conta com esse e-mail. Entre com ele.');
+    const same = byPhone(c.whatsapp);
+    if (same && !noEmail(same)) throw new HttpError(409, 'Já existe uma conta com esse WhatsApp. Entre com ele.');
+    if (same) { // cliente que a loja cadastrou no painel: a conta passa a ser dele, com histórico e fiado
+      db.prepare('UPDATE customers SET name=?,whatsapp=?,email=?,pass=? WHERE id=?').run(c.name, c.whatsapp, c.email, hashPass(pw), same.id);
+      loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(same.id));
+      return { ok: true, joined: true };
+    }
     const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,created_at) VALUES(?,?,?,?,?)')
       .run(c.name, c.whatsapp, c.email, hashPass(pw), Date.now()).lastInsertRowid);
     loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(id));
@@ -319,8 +346,9 @@ const routes = {
   'POST /api/conta/entrar': async (req, res) => {
     const g = guardTries(req, 'cli');
     const b = await readJson(req);
-    const c = db.prepare('SELECT * FROM customers WHERE email=?').get(String(b.email || '').trim().toLowerCase());
-    if (!c || !checkPass(b.password || '', c.pass)) { g.fail(); throw new HttpError(401, 'E-mail ou senha incorretos'); }
+    const login = String(b.email || '').trim().toLowerCase();
+    const c = login.includes('@') ? db.prepare('SELECT * FROM customers WHERE email=?').get(login) : byPhone(login);
+    if (!c || !checkPass(b.password || '', c.pass)) { g.fail(); throw new HttpError(401, 'E-mail/WhatsApp ou senha incorretos'); }
     g.ok(); loginCustomer(res, c);
     return { ok: true };
   },
@@ -335,8 +363,12 @@ const routes = {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
     const b = await readJson(req);
-    const c = readContact(b);
+    // Quem foi cadastrado pela loja sem e-mail pode continuar sem.
+    const c = readContact(b, noEmail(me));
+    if (!c.email) c.email = me.email;
     if (db.prepare('SELECT 1 FROM customers WHERE email=? AND id<>?').get(c.email, me.id)) bad('Esse e-mail já está em outra conta');
+    const other = byPhone(c.whatsapp);
+    if (other && other.id !== me.id) bad('Esse WhatsApp já está em outra conta');
     db.prepare('UPDATE customers SET name=?,whatsapp=?,email=? WHERE id=?').run(c.name, c.whatsapp, c.email, me.id);
     return { ok: true };
   },
@@ -366,7 +398,7 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,c.email,c.created_at,c.fiado,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
       (SELECT COALESCE(SUM(CASE WHEN o.paid=1 THEN o.total_cents ELSE MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code)) END),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') spent,
@@ -407,6 +439,41 @@ const routes = {
       db.prepare('DELETE FROM payments WHERE order_code=?').run(code);
       db.prepare('DELETE FROM orders WHERE code=?').run(code);
       return { ok: true };
+    });
+  },
+
+  // Cliente criado pela loja (venda de balcão ou WhatsApp). E-mail opcional.
+  'POST /api/admin/customers': async req => {
+    const b = await readJson(req);
+    const name = str(b.name, 120, true, 'nome'), whatsapp = str(b.whatsapp, 30, true, 'WhatsApp');
+    if (!/\d{10,}/.test(whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
+    let email = str(b.email, 120, false).toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad('E-mail inválido');
+    if (email && db.prepare('SELECT 1 FROM customers WHERE email=?').get(email)) bad('Já existe um cliente com esse e-mail');
+    const same = byPhone(whatsapp);
+    if (same) throw new HttpError(409, `Já existe um cliente com esse WhatsApp: ${same.name}`);
+    return tx(() => {
+      const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,created_at,fiado) VALUES(?,?,?,?,?,?)')
+        .run(name, whatsapp, email || `tmp-${crypto.randomBytes(6).toString('hex')}${NO_EMAIL}`, hashPass(crypto.randomBytes(16).toString('hex')), Date.now(), b.fiado ? 1 : 0).lastInsertRowid);
+      if (!email) db.prepare('UPDATE customers SET email=? WHERE id=?').run(`cliente-${id}${NO_EMAIL}`, id);
+      return { id, name, whatsapp, email };
+    });
+  },
+
+  // Venda manual (balcão ou WhatsApp): baixa o estoque e entra nos pedidos, no fiado e nos números.
+  'POST /api/admin/orders/manual': async req => {
+    const b = await readJson(req);
+    const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Math.floor(+b.customer_id));
+    if (!c) bad('Escolha o cliente');
+    const pay = b.pay === 'Fiado' ? 'Fiado' : 'PIX';
+    const status = STATUS.includes(b.status) && b.status !== 'Cancelado' ? b.status : 'Retirado';
+    return tx(() => {
+      const { code, total } = createOrder(c, Array.isArray(b.items) ? b.items : [], { pay, status, origin: 'painel', admin: true });
+      const o = db.prepare('SELECT * FROM orders WHERE code=?').get(code);
+      // PIX já recebido: pago por inteiro. Fiado: entrada opcional (pagamento parcial).
+      const now = pay === 'PIX' ? (b.received ? total : 0) : Math.max(0, Math.round(+b.paid_now_cents || 0));
+      if (now) addPayment(o, now);
+      return { code, total_cents: total };
     });
   },
 
@@ -701,7 +768,7 @@ function serveShop(req, res, pathname) {
 }
 
 const SHOP_RE = /^\/(|bolsa\/\d+|categoria\/\d+|entrar|cadastro|conta)$/;
-const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html' };
+const ADMIN_PAGES = { '/painel': 'painel.html', '/painel/produto': 'editor.html', '/painel/pedido': 'pedido.html', '/painel/fiado': 'fiado.html', '/painel/venda': 'venda.html' };
 function serveStatic(req, res, pathname) {
   let m;
   if ((m = THUMB_RE.exec(pathname))) { // miniatura; se ainda não existir, vai a foto original
@@ -724,6 +791,13 @@ function serveStatic(req, res, pathname) {
 }
 
 http.createServer(async (req, res) => {
+  if (CANONICAL_HOST && (req.method === 'GET' || req.method === 'HEAD')) {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+    if (host && host !== CANONICAL_HOST && !host.startsWith('localhost') && !/^[\d.]+$/.test(host)) {
+      res.writeHead(301, { Location: `https://${CANONICAL_HOST}${req.url}` });
+      return res.end();
+    }
+  }
   let url;
   try { url = new URL(req.url, 'http://x'); decodeURIComponent(url.pathname); } catch { return send(res, 400, 'Endereço inválido'); }
   const fn = routes[`${req.method} ${url.pathname}`];

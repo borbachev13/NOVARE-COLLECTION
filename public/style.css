@@ -526,3 +526,9 @@ th{font-weight:500}
 .hero-cta{background:var(--gold);border-color:var(--gold);color:var(--cocoa);font-weight:600;padding:0 28px;min-height:48px;letter-spacing:.06em}
 .hero-cta:hover:not(:disabled){background:var(--gold3);border-color:var(--gold3);color:var(--cocoa)}
 @media(max-width:480px){.clock div{padding:0 12px}.clock b{font-size:24px}}
+/* nova venda */
+.results{display:grid;gap:6px;margin:8px 0}
+.results .res{justify-content:space-between;gap:12px;text-align:left;min-height:48px;background:#fffdf9;color:var(--ink);border-color:var(--line)}
+.results .res:hover{background:var(--soft)!important;color:var(--ink)!important}
+.vrow.sale{grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) 80px minmax(0,1fr) auto}
+@media(max-width:700px){.vrow.sale{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}

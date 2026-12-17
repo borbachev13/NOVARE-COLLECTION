@@ -54,7 +54,7 @@ async function load(){
 function render(){
   document.title=`Pedido ${num(O.code)} · Painel`;
   $('code').textContent='Pedido '+num(O.code);
-  $('when').textContent=new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  $('when').textContent=new Date(O.created_at).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+(O.origin==='painel'?' · venda no painel':'');
   const fi=O.pay==='Fiado';
   const off=O.status==='Cancelado';
   $('payInfo').innerHTML=`<div style="font-size:20px"><b>${fi?'Fiado':O.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX'}</b></div>

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Nova venda · Painel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="/painel">PAINEL</a>
+  <a class="btn ghost" href="/painel">Voltar aos pedidos</a>
+</header>
+<main class="band"><div class="wrap ed">
+  <h1 style="font-size:clamp(34px,5vw,52px)">Nova venda</h1>
+  <p class="small">Para vendas no balcão ou pelo WhatsApp. O estoque baixa, e a venda entra nos pedidos, nos números e no fiado do cliente.</p>
+  <p class="small" id="loading">Carregando…</p>
+
+  <form id="f" hidden novalidate>
+    <section>
+      <h2>Cliente</h2>
+      <div id="picked" class="pickup" hidden></div>
+      <div id="pickBox">
+        <label>Buscar cliente<input id="cq" placeholder="Nome ou WhatsApp" autocomplete="off"></label>
+        <div id="cres" class="results"></div>
+        <button type="button" class="ghost" id="newCliBtn">Cadastrar cliente novo</button>
+        <div id="newCli" hidden class="cfg" style="margin-top:12px">
+          <label>Nome *<input id="ncName" maxlength="120"></label>
+          <label>WhatsApp com DDD *<input id="ncWa" inputmode="tel" maxlength="30" placeholder="(11) 90000-0000"></label>
+          <label>E-mail (opcional)<input id="ncEmail" type="email" maxlength="120"></label>
+          <label class="check"><input type="checkbox" id="ncFiado"> Liberar fiado</label>
+          <div class="bar"><button type="button" id="ncSave">Cadastrar e usar</button><button type="button" class="ghost" id="ncCancel">Cancelar</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Itens</h2>
+      <div id="lines"></div>
+      <button type="button" class="ghost" id="addLine">Adicionar bolsa</button>
+      <div class="tot"><div class="big"><span>Total</span><span id="total">R$ 0,00</span></div></div>
+    </section>
+
+    <section>
+      <h2>Pagamento</h2>
+      <div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label><label><input type="radio" name="pay" value="Fiado"> Fiado</label></div>
+      <label class="check" id="recWrap"><input type="checkbox" id="received" checked> Já recebi o pagamento</label>
+      <label id="entryWrap" hidden>Entrada paga agora (opcional, R$)<input id="entry" inputmode="decimal" placeholder="0,00"></label>
+      <label style="max-width:320px">Status<select id="status"></select></label>
+    </section>
+
+    <div class="savebar">
+      <div class="err" id="err" role="alert"></div>
+      <a class="btn ghost" href="/painel">Cancelar</a>
+      <button type="submit" id="save">Registrar venda</button>
+    </div>
+  </form>
+</div></main>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script>
+{
+let S=null,cli=null,lines=[{id:'',size:'',qty:1,price:''}],saving=false;
+const prod=id=>S.products.find(p=>p.id===+id);
+const norm=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+async function load(){
+  try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
+  $('status').innerHTML=S.status.filter(s=>s!=='Cancelado').map(s=>`<option ${s==='Retirado'?'selected':''}>${esc(s)}</option>`).join('');
+  const pre=+new URLSearchParams(location.search).get('cliente');if(pre)pick(S.customers.find(c=>c.id===pre));
+  $('loading').hidden=true;$('f').hidden=false;renderLines();if(!cli)$('cq').focus();
+}
+
+/* cliente */
+function renderResults(){
+  const q=norm($('cq').value.trim());
+  const d=q.replace(/\D/g,'');
+  const list=q?S.customers.filter(c=>norm(c.name+' '+c.email).includes(q)||(d.length>=3&&c.whatsapp.replace(/\D/g,'').includes(d))).slice(0,8):[];
+  $('cres').innerHTML=list.map(c=>`<button type="button" class="ghost res" data-cli="${c.id}"><b>${esc(c.name)}</b><span class="small">${esc(c.whatsapp)}${c.fiado?' · fiado liberado':''}${c.owed?` · deve ${brl(c.owed)}`:''}</span></button>`).join('')
+    +(q&&!list.length?'<p class="small">Nenhum cliente encontrado. Cadastre um novo abaixo.</p>':'');
+}
+function pick(c){
+  cli=c||null;$('picked').hidden=!cli;$('pickBox').hidden=!!cli;
+  if(cli)$('picked').innerHTML=`<div class="payrow"><span><b>${esc(cli.name)}</b> · ${esc(cli.whatsapp)}${cli.email?' · '+esc(cli.email):''}</span><button type="button" class="ghost mini" id="unpick">Trocar</button></div>${cli.owed?`<div class="small owe">Já deve ${brl(cli.owed)} no fiado</div>`:''}${cli.fiado?'':'<div class="small">Fiado não liberado para este cliente (você pode vender fiado mesmo assim).</div>'}`;
+}
+$('cq').addEventListener('input',renderResults);
+$('newCliBtn').addEventListener('click',()=>{$('newCli').hidden=false;$('newCliBtn').hidden=true;$('ncName').value=$('cq').value;$('ncName').focus()});
+$('ncCancel').addEventListener('click',()=>{$('newCli').hidden=true;$('newCliBtn').hidden=false});
+$('ncSave').addEventListener('click',async()=>{
+  try{const c=await api('/api/admin/customers',{method:'POST',body:{name:$('ncName').value,whatsapp:$('ncWa').value,email:$('ncEmail').value,fiado:$('ncFiado').checked}});
+    const full={...c,fiado:$('ncFiado').checked?1:0,owed:0};S.customers.unshift(full);pick(full);$('newCli').hidden=true;$('newCliBtn').hidden=false;toast('Cliente cadastrado')}
+  catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
+});
+
+/* itens */
+function stockTxt(p,size){const s=p?.stock.find(x=>x.size===size);return !s?'':s.unlimited?'ilimitado':`${s.qty} em estoque`}
+function renderLines(){
+  $('lines').innerHTML=lines.map((l,i)=>{const p=prod(l.id);return `<div class="vrow sale">
+    <label>Bolsa<select data-lp="${i}"><option value="">Escolha…</option>${S.products.map(x=>`<option value="${x.id}" ${+l.id===x.id?'selected':''}>${esc(x.name)}${x.active?'':' (oculta)'}</option>`).join('')}</select></label>
+    <label>Variação<select data-ls="${i}" ${p?'':'disabled'}>${p?p.stock.map(s=>`<option ${s.size===l.size?'selected':''} value="${esc(s.size)}">${esc(sizeName(s.size))} · ${s.unlimited?'ilimitado':s.qty}</option>`).join(''):''}</select></label>
+    <label>Qtd.<input data-lq="${i}" type="number" min="1" inputmode="numeric" value="${l.qty}"></label>
+    <label>Preço un. (R$)<input data-lr="${i}" inputmode="decimal" value="${l.price}" placeholder="${p?(p.price_cents/100).toFixed(2).replace('.',','):''}"></label>
+    <button type="button" class="ghost danger" data-lx="${i}" ${lines.length>1?'':'disabled'}>Remover</button>
+    ${p?`<span class="small sold">${esc(stockTxt(p,l.size))} · ${brl(unit(l)*l.qty)}</span>`:''}</div>`}).join('');
+  total();
+}
+const unit=l=>{const p=prod(l.id);if(!p)return 0;return String(l.price).trim()?toCents(l.price):p.price_cents};
+function total(){$('total').textContent=brl(lines.reduce((a,l)=>a+unit(l)*(+l.qty||0),0))}
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.lp!==undefined){const l=lines[+t.dataset.lp];l.id=t.value;l.size=prod(t.value)?.stock[0]?.size||'';l.price='';renderLines()}
+  if(t.dataset.ls!==undefined){lines[+t.dataset.ls].size=t.value;renderLines()}
+  if(t.name==='pay'){const fi=t.value==='Fiado';$('recWrap').hidden=fi;$('entryWrap').hidden=!fi}
+});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.dataset.lq!==undefined){lines[+t.dataset.lq].qty=Math.max(1,Math.floor(+t.value||1));total()}
+  if(t.dataset.lr!==undefined){lines[+t.dataset.lr].price=t.value;total()}
+});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.cli){pick(S.customers.find(c=>c.id===+b.dataset.cli));return}
+  if(b.id==='unpick'){pick(null);$('cq').focus();return}
+  if(b.dataset.lx!==undefined){lines.splice(+b.dataset.lx,1);renderLines();return}
+  if(b.id==='addLine'){lines.push({id:'',size:'',qty:1,price:''});renderLines();$('lines').querySelector(`[data-lp="${lines.length-1}"]`).focus()}
+});
+
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();if(saving)return;
+  const items=lines.filter(l=>l.id).map(l=>({id:+l.id,size:l.size,qty:+l.qty||1,price_cents:unit(l)}));
+  const err=!cli?'Escolha ou cadastre o cliente.':!items.length?'Adicione pelo menos uma bolsa.':'';
+  $('err').textContent=err;if(err)return;
+  const pay=document.querySelector('input[name=pay]:checked').value;
+  saving=true;$('save').disabled=true;$('save').textContent='Registrando…';
+  try{
+    const r=await api('/api/admin/orders/manual',{method:'POST',body:{customer_id:cli.id,items,pay,status:$('status').value,received:$('received').checked,paid_now_cents:toCents($('entry').value)}});
+    location.href='/painel/pedido?code='+encodeURIComponent(r.code);
+  }catch(e2){if(e2.status===401){location.href='/painel';return}$('err').textContent=e2.message;$('save').disabled=false;$('save').textContent='Registrar venda';saving=false}
+});
+load();
+}
+</script>
+</body>
+</html>

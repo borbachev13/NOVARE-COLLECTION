@@ -17,6 +17,10 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   o local de retirada e a chave PIX, e muda os dados e a senha.
 - **Painel** (`/painel`): pedidos, produtos (arraste para ordenar a vitrine), categorias,
   clientes (com senha provisória para quem esqueceu a senha), configurações e CSV.
+- **Nova venda** (`/painel/venda`): venda de balcão ou WhatsApp. Escolhe ou cadastra o cliente
+  (e-mail opcional), as bolsas (preço ajustável) e PIX ou fiado (com entrada). Cliente sem e-mail
+  entra no site com o WhatsApp e uma senha provisória; se ele se cadastrar com o mesmo WhatsApp,
+  a conta é juntada à que a loja criou.
 - **Pedido** (`/painel/pedido?code=...`): itens com lucro, local de retirada e mensagens prontas
   que abrem o WhatsApp do cliente (inclusive "pronto para retirada").
 - **Cadastro de produto** (`/painel/produto`): fotos (até 8) e vídeos (até 2) com ordem definida
@@ -41,6 +45,7 @@ Abre em http://localhost:3000, e o painel fica em http://localhost:3000/painel.
 | `PORT` | Porta do servidor | `3000` |
 | `DATA_DIR` | Pasta do banco `loja.db` | `./data` |
 | `SECURE_COOKIE` | Use `1` quando o site estiver em HTTPS | desligado |
+| `CANONICAL_HOST` | Domínio próprio, ex.: `www.novarecollection.com.br`. Quem abrir outro endereço (como o do Railway) é levado para ele | desligado |
 
 Na primeira vez que roda, o banco vem com 4 produtos de exemplo. Edite ou tire esses
 produtos da loja pelo painel, na aba Produtos.
