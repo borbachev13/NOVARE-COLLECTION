@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   add('customers', 'free_label', 'INTEGER NOT NULL DEFAULT 0'); // cliente que não paga a taxa do envio com etiqueta
+  add('customers', 'cycle', "TEXT NOT NULL DEFAULT 'semanal'"); // fechamento do fiado: semanal ou mensal
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
   add('customers', 'reset_hash', "TEXT NOT NULL DEFAULT ''");  // link de nova senha: só o hash do código fica guardado
   add('customers', 'reset_exp', 'INTEGER NOT NULL DEFAULT 0');  // validade do link
@@ -195,18 +196,28 @@ function shipDateFor(ts, cutoff = getCfg().ship_cutoff || '13:15') {
   return ymd(day);
 }
 
-/* Cobrança semanal do fiado: semana de sábado a sexta; cobrança na quarta seguinte às 8h (Brasília);
-   vence 5 dias depois (segunda). Quem tem fiado vencido e não pago fica com o fiado bloqueado até pagar. */
+/* Cobrança do fiado. Semanal: semana de sábado a sexta; cobrança na quarta seguinte às 8h (Brasília).
+   Mensal: o mês fecha no último dia; cobrança na primeira quarta depois, às 8h. Nos dois, vence 5 dias
+   depois (segunda). Quem tem fiado vencido e não pago fica com o fiado bloqueado até pagar. */
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return ymd(x); };
 const dayOf = ts => { const p = brParts(ts); return ymd(new Date(Date.UTC(p.y, p.m - 1, p.d))); };
 const CHARGE_MIN = 8 * 60; // 8h
+let cycleOf = null;
 function fiadoInfo(o) {
   if (o.pay !== 'Fiado' || o.status === 'Cancelado') return null;
   const since = +getCfg().charge_since || 0, base = dayOf(Math.max(o.created_at, since));
-  const wd = new Date(base + 'T00:00:00Z').getUTCDay(), week_end = addDays(base, (5 - wd + 7) % 7); // sexta
-  const week_start = addDays(week_end, -6), charge = addDays(week_end, 5), due = addDays(charge, 5);
-  const today = brToday(), now = brParts(Date.now()).min;
-  return { week_start, week_end, charge, due, charged: today > charge || (today === charge && now >= CHARGE_MIN), overdue: today > due };
+  const cycle = o.customer_id ? (cycleOf ||= db.prepare('SELECT cycle FROM customers WHERE id=?')).get(o.customer_id)?.cycle || 'semanal' : 'semanal';
+  let week_start, week_end, charge;
+  if (cycle === 'mensal') {
+    const [y, m] = base.split('-').map(Number);
+    week_start = base.slice(0, 8) + '01'; week_end = ymd(new Date(Date.UTC(y, m, 0))); // último dia do mês
+    charge = addDays(week_end, (3 - new Date(week_end + 'T00:00:00Z').getUTCDay() + 7) % 7 || 7); // primeira quarta depois
+  } else {
+    const wd = new Date(base + 'T00:00:00Z').getUTCDay(); week_end = addDays(base, (5 - wd + 7) % 7); // sexta
+    week_start = addDays(week_end, -6); charge = addDays(week_end, 5);
+  }
+  const due = addDays(charge, 5), today = brToday(), now = brParts(Date.now()).min;
+  return { cycle, week_start, week_end, charge, due, charged: today > charge || (today === charge && now >= CHARGE_MIN), overdue: today > due };
 }
 // Situação do fiado de um cliente: o que já foi cobrado, o que venceu e se está bloqueado.
 function fiadoState(customerId) {
@@ -412,7 +423,7 @@ const routes = {
     return {
       cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: me?.free_label ? 0 : +c.label_fee || 0, label_free: !!me?.free_label, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
       me: me ? (() => { const st = me.fiado ? fiadoState(me.id) : null, blocked = !!(st && st.overdue_cents);
-        return { name: me.name, fiado: !!me.fiado && !blocked, fiado_block: blocked ? { cents: st.overdue_cents, due: st.overdue_since } : null }; })() : null,
+        return { name: me.name, cycle: me.cycle || 'semanal', fiado: !!me.fiado && !blocked, fiado_block: blocked ? { cents: st.overdue_cents, due: st.overdue_since } : null }; })() : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
     };
   },
@@ -597,7 +608,7 @@ const routes = {
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
-    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.free_label,c.reset_at,
+    customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.free_label,c.cycle,c.reset_at,
       (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') orders,
       (SELECT COALESCE(SUM(CASE WHEN o.paid=1 THEN o.total_cents ELSE MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code)) END),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado') spent,
@@ -750,6 +761,7 @@ const routes = {
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
     if (b.fiado !== undefined) db.prepare('UPDATE customers SET fiado=? WHERE id=?').run(b.fiado ? 1 : 0, id);
     if (b.free_label !== undefined) db.prepare('UPDATE customers SET free_label=? WHERE id=?').run(b.free_label ? 1 : 0, id);
+    if (b.cycle !== undefined) db.prepare('UPDATE customers SET cycle=? WHERE id=?').run(b.cycle === 'mensal' ? 'mensal' : 'semanal', id);
     return { ok: true };
   },
 
@@ -967,18 +979,19 @@ function newResetLink(id) {
 const siteUrl = req => CANONICAL_HOST ? `https://${CANONICAL_HOST}` : origin(req);
 const brl = c => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dBR = d => d ? d.split('-').reverse().slice(0, 2).join('/') : '';
-// Extrato da semana por e-mail, com o PIX copia e cola já com o valor.
+// Extrato do fiado (da semana ou do mês) por e-mail, com o PIX copia e cola já com o valor.
 async function sendChargeMail(c, st) {
   const cfg = getCfg(), charged = st.orders.filter(o => o.fiado?.charged);
   const total = charged.reduce((a, o) => a + o.due_cents, 0);
   if (!total) return false;
+  const per = c.cycle === 'mensal' ? 'do mês' : 'da semana';
   const due = charged.map(o => o.fiado.due).sort().pop(), pix = cfg.pix ? pixCode({ key: cfg.pix, name: cfg.pix_name || cfg.name, city: cfg.pix_city, cents: total, txid: `FIADO${c.id}` }) : '';
   const rows = charged.map(o => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e2d3bb">Pedido #${o.code}<br><span style="color:#6c5e52;font-size:12px">${new Date(o.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${o.fiado.overdue ? ' · <b style="color:#a0473a">vencido</b>' : ''}</span></td>
     <td style="padding:6px 8px;border-bottom:1px solid #e2d3bb;font-size:13px">${o.items.map(i => `${i.qty}x ${escAttr(i.name)}`).join('<br>')}</td>
     <td style="padding:6px 8px;border-bottom:1px solid #e2d3bb;text-align:right;white-space:nowrap">${brl(o.due_cents)}${o.paid_cents ? `<br><span style="color:#6c5e52;font-size:12px">de ${brl(o.total_cents)}</span>` : ''}</td></tr>`).join('');
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px;color:#2a1d16;background:#f7f1e7">
     <div style="font-family:Georgia,serif;letter-spacing:6px;color:#94692c;font-size:14px">${escAttr(cfg.name)}</div>
-    <h1 style="font-family:Georgia,serif;font-weight:500;font-size:26px;margin:16px 0 6px">Seu fiado da semana</h1>
+    <h1 style="font-family:Georgia,serif;font-weight:500;font-size:26px;margin:16px 0 6px">Seu fiado ${per}</h1>
     <p style="font-size:15px;line-height:1.6">Oi, ${escAttr(String(c.name).split(' ')[0])}! Segue o resumo dos seus pedidos no fiado.</p>
     <table style="width:100%;border-collapse:collapse;font-size:14px;background:#fffdf9">${rows}</table>
     <p style="font-size:18px;margin:18px 0 4px"><b>Total a pagar: ${brl(total)}</b></p>
@@ -987,7 +1000,7 @@ async function sendChargeMail(c, st) {
     <p style="font-size:13px;color:#6c5e52;line-height:1.6">Depois de pagar, mande o comprovante para a loja pelo WhatsApp${cfg.whatsapp ? ` (${escAttr(cfg.whatsapp)})` : ''}.</p></div>`;
   const text = `Oi! Seu fiado na ${cfg.name}: ${brl(total)}, vencimento ${dBR(due)}.\n${charged.map(o => `Pedido #${o.code}: ${brl(o.due_cents)}`).join('\n')}${pix ? `\n\nPIX copia e cola:\n${pix}` : ''}`;
   const r = await fetch(RESEND_API_URL, { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: MAIL_FROM, to: [c.email], subject: `Seu fiado da semana · ${brl(total)} · vence ${dBR(due)}`, html, text }) });
+    body: JSON.stringify({ from: MAIL_FROM, to: [c.email], subject: `Seu fiado ${per} · ${brl(total)} · vence ${dBR(due)}`, html, text }) });
   if (!r.ok) throw new Error(`Resend respondeu ${r.status}`);
   return true;
 }
@@ -1001,7 +1014,9 @@ async function weeklyCharge() {
     let n = 0;
     for (const c of db.prepare("SELECT * FROM customers WHERE id IN (SELECT DISTINCT customer_id FROM orders WHERE pay='Fiado' AND paid=0 AND status<>'Cancelado')").all()) {
       if (noEmail(c)) continue;
-      try { if (await sendChargeMail(c, fiadoState(c.id))) n++; } catch (e) { console.error('Cobrança de', c.id, e.message); }
+      const st = fiadoState(c.id); // só quem tem algo cobrado hoje ou vencido (o mensal não recebe toda quarta)
+      if (!st.orders.some(o => o.fiado?.overdue || (o.fiado?.charged && o.fiado.charge === today))) continue;
+      try { if (await sendChargeMail(c, st)) n++; } catch (e) { console.error('Cobrança de', c.id, e.message); }
     }
     console.log(`Cobrança semanal: ${n} e-mail(s) enviados.`);
   } catch (e) { console.error('Cobrança semanal:', e.message); }

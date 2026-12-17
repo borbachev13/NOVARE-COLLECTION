@@ -448,7 +448,7 @@ async function renderConta(){
   $('myFiado').innerHTML=fo.length?`<section class="fiadobox"><div class="lbl">Seu fiado em aberto</div><div class="big owe">${brl(ft)}</div>
     ${late.length?`<div class="warn" style="margin:0">Seu fiado está <b>bloqueado</b>: ${brl(late.reduce((a,o)=>a+o.due_cents,0))} venceu. Pague para liberar; enquanto isso, as compras são no PIX.</div>`:''}
     <ul>${fo.map(o=>`<li><span>Pedido ${esc(num(o.code))} · ${d(o.created_at)}<span class="small"> · ${o.items.map(i=>`${i.qty}x ${esc(i.name)}`).join(', ')} · ${when(o)}</span></span><b>${brl(o.due_cents)}${o.paid_cents?`<span class="small" style="display:block;font-weight:400">pago ${brl(o.paid_cents)} de ${brl(o.total_cents)}</span>`:''}</b></li>`).join('')}</ul>
-    <div class="small">A semana vai de sábado a sexta. A cobrança sai na quarta seguinte às 8h e vence na segunda depois.</div>
+    <div class="small">${account.me.cycle==='mensal'?'Seu fiado fecha no último dia do mês. A cobrança sai na primeira quarta depois, às 8h, e vence na segunda seguinte.':'A semana vai de sábado a sexta. A cobrança sai na quarta seguinte às 8h e vence na segunda depois.'}</div>
     ${code?`<div><b>Pagar ${brl(pay)}${chargedT&&chargedT<ft?' (o que já foi cobrado)':''} por PIX copia e cola:</b></div><div class="bar"><input readonly value="${esc(code)}" aria-label="PIX copia e cola"><button data-copy="${esc(code)}">Copiar PIX</button></div><div class="small">Depois de pagar, mande o comprovante para a loja.</div>`:''}
     ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
@@ -561,7 +561,7 @@ function renderCart(){
      <div class="small" id="etqMsg" aria-live="polite">${label?`Etiqueta anexada: <b>${esc(label.name)}</b>`:''}</div></div>
    <div><label for="cpIn">Cupom de desconto</label><div class="bar cp"><input id="cpIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Digite o cupom" value="${esc(applied?.code||'')}"><button type="button" class="ghost" id="cpBtn">${applied?'Remover':'Aplicar'}</button></div><div class="small" id="cpMsg" aria-live="polite">${applied?`Cupom ${esc(applied.code)} aplicado: ${esc(applied.label)}`:''}</div></div>
    <div><div class="lbl">Pagamento</div><div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label>${store.me?.fiado?'<label><input type="radio" name="pay" value="Fiado"> Fiado</label>':''}</div>
-   ${store.me?.fiado?'<p class="small">No fiado, você paga depois: a semana fecha na sexta e a cobrança sai na quarta.</p>':''}
+   ${store.me?.fiado?`<p class="small">No fiado, você paga depois: ${store.me.cycle==='mensal'?'o mês fecha no último dia e a cobrança sai na quarta seguinte':'a semana fecha na sexta e a cobrança sai na quarta'}.</p>`:''}
    ${store.me?.fiado_block?`<p class="small owe">Fiado bloqueado: ${brl(store.me.fiado_block.cents)} venceu. Pague o que está em aberto (veja em “Minha conta”) para liberar.</p>`:''}</div>
    <div class="err" id="formErr" role="alert"></div>
    <button type="submit" id="submitBtn">Confirmar pedido</button><button type="button" class="ghost" id="backCart">Voltar ao carrinho</button></form>`;

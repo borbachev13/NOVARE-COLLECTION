@@ -67,7 +67,7 @@
     <div id="pCob" hidden>
       <div class="fiadosum" id="cobHead"></div>
       <div class="warn" id="cobWarn" hidden></div>
-      <p class="note">A semana vai de sábado a sexta. Toda quarta às 8h, quem tem fiado e e-mail recebe o extrato com o PIX copia e cola. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
+      <p class="note"><b>Semanal:</b> a semana vai de sábado a sexta e a cobrança sai na quarta seguinte. <b>Mensal:</b> o mês fecha no último dia e a cobrança sai na primeira quarta depois. A cobrança sai às 8h, por e-mail, com o PIX copia e cola (quem não tem e-mail, cobre pelo WhatsApp). Escolha o fechamento de cada um na aba Clientes. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Revendedor</th><th>Vencido</th><th>Cobrado, a vencer</th><th>Próxima cobrança</th><th>Situação</th><th></th></tr></thead><tbody id="cobs"></tbody></table></div>
     </div>
 
@@ -100,12 +100,12 @@
           <label style="flex:1 1 180px">WhatsApp com DDD *<input id="ncWa" inputmode="tel" maxlength="30" placeholder="(11) 90000-0000" autocomplete="off"></label>
           <label style="flex:1 1 220px">E-mail (opcional)<input id="ncEmail" type="email" maxlength="120" autocomplete="off"></label>
         </div>
-        <div class="bar"><label class="check"><input type="checkbox" id="ncFiado"> Liberar fiado</label><label class="check"><input type="checkbox" id="ncFree"> Etiqueta grátis</label></div>
+        <div class="bar"><label class="check"><input type="checkbox" id="ncFiado"> Liberar fiado</label><label class="check"><input type="checkbox" id="ncFree"> Etiqueta grátis</label><label class="cyc">Fechamento do fiado <select id="ncCycle"><option value="semanal">Semanal</option><option value="mensal">Mensal</option></select></label></div>
         <p class="note" style="margin:0">Depois de criar, você manda pelo WhatsApp um link para o cliente escolher a senha dele. Sem e-mail, ele entra com o WhatsApp.</p>
         <div class="bar"><button id="ncSave">Criar cliente</button><button type="button" class="ghost" id="ncCancel">Cancelar</button></div>
         <div id="ncDone" hidden></div>
       </form>
-      <p class="note"><b>Fiado:</b> marque “Liberado” para o cliente poder escolher fiado no checkout. Os outros só veem PIX. A coluna mostra quanto cada um deve. <b>Etiqueta grátis:</b> o cliente marcado não paga a taxa do envio com etiqueta.</p>
+      <p class="note"><b>Fiado:</b> marque “Liberado” para o cliente poder escolher fiado no checkout. Os outros só veem PIX. A coluna mostra quanto cada um deve. <b>Etiqueta grátis:</b> o cliente marcado não paga a taxa do envio com etiqueta. <b>Fechamento:</b> semanal (fecha na sexta) ou mensal (fecha no último dia do mês); a cobrança sai na quarta seguinte.</p>
       <p class="note">Se um cliente esquecer a senha (ou foi cadastrado por você aqui, sem e-mail), clique em “Link de nova senha” e envie pelo WhatsApp: ele abre o link e escolhe a própria senha. Se preferir, “Senha provisória” gera uma senha para você mandar.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cliente</th><th>Contato</th><th>Pedidos</th><th>Comprou</th><th>Fiado / etiqueta</th><th></th></tr></thead><tbody id="clis"></tbody></table></div>
     </div>
@@ -157,16 +157,16 @@ async function load(){
 }
 
 function ncReset(open){$('ncForm').hidden=!open;$('ncOpen').hidden=open;$('ncDone').hidden=true;$('ncDone').innerHTML='';
-  for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;$('ncFree').checked=false;if(open)$('ncName').focus()}
+  for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;$('ncFree').checked=false;$('ncCycle').value='semanal';if(open)$('ncName').focus()}
 $('ncOpen').addEventListener('click',()=>ncReset(true));
 $('ncCancel').addEventListener('click',()=>ncReset(false));
 $('ncForm').addEventListener('submit',async e=>{e.preventDefault();const btn=$('ncSave');btn.disabled=true;
   try{const c=await api('/api/admin/customers',{method:'POST',body:{name:$('ncName').value,whatsapp:$('ncWa').value,email:$('ncEmail').value,fiado:$('ncFiado').checked}});
-    if($('ncFree').checked)await api('/api/admin/customers',{method:'PATCH',body:{id:c.id,free_label:true}});
+    if($('ncFree').checked||$('ncCycle').value!=='semanal')await api('/api/admin/customers',{method:'PATCH',body:{id:c.id,free_label:$('ncFree').checked,cycle:$('ncCycle').value}});
     const r=await api('/api/admin/customers/resetlink',{method:'POST',body:{id:c.id}});
     const url=location.origin+r.path,w=c.whatsapp.replace(/\D/g,''),login=c.email?`o e-mail ${c.email} ou o seu WhatsApp`:'o seu WhatsApp';
     const msg=`Oi, ${c.name.split(' ')[0]}! Seu cadastro na ${S.cfg.name} está pronto. Para criar a sua senha, é só abrir este link:\n${url}\n\nDepois, entre na loja com ${login} e a senha que você escolheu: ${location.origin}/entrar\n\nO link vale por 24 horas.`;
-    for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;$('ncFree').checked=false;
+    for(const k of ['ncName','ncWa','ncEmail'])$(k).value='';$('ncFiado').checked=false;$('ncFree').checked=false;$('ncCycle').value='semanal';
     $('ncDone').innerHTML=`<p style="margin:0 0 8px"><b>${esc(c.name)}</b> foi criado. Agora mande o acesso para ele escolher a senha:</p><div class="bar"><a class="btn ready" href="https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Enviar acesso pelo WhatsApp</a><button type="button" class="ghost" data-copytxt="${esc(url)}">Copiar link</button></div>`;
     $('ncDone').hidden=false;toast('Cliente criado');load()}
   catch(err){if(err.status===401)showLogin(true);toast(err.message)}
@@ -270,7 +270,7 @@ function renderClis(){
   $('clis').innerHTML=list.length?list.map(c=>{const wa=c.whatsapp.replace(/\D/g,'');return `<tr><td><b>${esc(c.name)}</b><div class="small">desde ${new Date(c.created_at).toLocaleDateString('pt-BR')}</div></td>
    <td>${c.email?esc(c.email):'<span class="small">sem e-mail</span>'}<div class="small">${wa?`<a href="https://wa.me/${wa.length<=11?'55':''}${wa}" target="_blank" rel="noopener">${esc(c.whatsapp)}</a>`:esc(c.whatsapp)}</div></td>
    <td>${c.orders}</td><td>${brl(c.spent)}</td>
-   <td><label class="check"><input type="checkbox" data-fiado="${c.id}" ${c.fiado?'checked':''}> Liberado</label><label class="check small"><input type="checkbox" data-flabel="${c.id}" ${c.free_label?'checked':''}> Etiqueta grátis</label>${c.owed?`<div class="small owe">Deve ${brl(c.owed)}</div>`:''}${c.fiado||c.owed?`<a class="small" href="/painel/fiado?id=${c.id}">Ver fiado</a>`:''}</td>
+   <td><label class="check"><input type="checkbox" data-fiado="${c.id}" ${c.fiado?'checked':''}> Liberado</label><label class="check small"><input type="checkbox" data-flabel="${c.id}" ${c.free_label?'checked':''}> Etiqueta grátis</label><label class="small cyc">Fechamento <select data-cycle="${c.id}"><option value="semanal">Semanal</option><option value="mensal" ${c.cycle==='mensal'?'selected':''}>Mensal</option></select></label>${c.owed?`<div class="small owe">Deve ${brl(c.owed)}</div>`:''}${c.fiado||c.owed?`<a class="small" href="/painel/fiado?id=${c.id}">Ver fiado</a>`:''}</td>
    <td class="acts2"><a class="btn mini ghost" href="/painel/venda?cliente=${c.id}">Nova venda</a><span data-slot="${c.id}"><button class="ghost mini" data-rlink="${c.id}">Link de nova senha</button><button class="ghost mini" data-reset="${c.id}">Senha provisória</button></span>${c.reset_at?'<div class="small owe">pediu nova senha</div>':''}</td></tr>`}).join('')
    :`<tr><td colspan="6">${S.customers.length?'Nenhum cliente com essa busca.':'Nenhum cliente cadastrado ainda.'}</td></tr>`;
 }
@@ -282,7 +282,7 @@ function renderCats(){
     <span class="small" style="grid-column:1/-1">${n} ${n===1?'bolsa':'bolsas'}</span></form>`}).join('')
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
-/* ---------- cobrança semanal do fiado ---------- */
+/* ---------- cobrança do fiado (semanal ou mensal) ---------- */
 const dd=x=>x?x.split('-').reverse().slice(0,2).join('/'):'';
 const addD=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
 // Próxima quarta de cobrança (hoje, se for quarta antes das 8h).
@@ -290,7 +290,7 @@ function nextCharge(){const wd=new Date(S.today+'T00:00:00Z').getUTCDay();let n=
 function chargeMsg(c,os){
   const charged=os.filter(o=>o.fiado.charged),total=charged.reduce((a,o)=>a+o.due_cents,0),due=charged.map(o=>o.fiado.due).sort().pop();
   const code=S.cfg.pix?pixCode({key:S.cfg.pix,name:S.cfg.pix_name||S.cfg.name,city:S.cfg.pix_city,cents:total,txid:'FIADO'+c.id}):'';
-  return [`Oi, ${c.name.split(' ')[0]}! Segue o seu fiado da semana na ${S.cfg.name}:`,'',
+  return [`Oi, ${c.name.split(' ')[0]}! Segue o seu fiado ${c.cycle==='mensal'?'do mês':'da semana'} na ${S.cfg.name}:`,'',
     ...charged.map(o=>`• Pedido ${num(o.code)} (${new Date(o.created_at).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})}): ${o.items.map(i=>`${i.qty}x ${i.name}`).join(', ')} · ${brl(o.due_cents)}${o.fiado.overdue?' (vencido)':''}`),'',
     `*Total: ${brl(total)}*`,`Vencimento: ${dd(due)}. Depois disso o fiado fica bloqueado até o pagamento.`,
     ...(code?['','PIX copia e cola (já com o valor):',code]:[]),'','Depois de pagar, me manda o comprovante. Obrigado!'].join('\n');
@@ -300,18 +300,18 @@ function renderCob(){
   const rows=S.customers.map(c=>{
     const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);
     const sum=f=>os.filter(f).reduce((a,o)=>a+o.due_cents,0);
-    return {c,os,late:sum(o=>o.fiado.overdue),ch:sum(o=>o.fiado.charged&&!o.fiado.overdue),open:sum(o=>!o.fiado.charged),due:os.filter(o=>o.fiado.charged&&!o.fiado.overdue).map(o=>o.fiado.due).sort()[0]};
+    return {c,os,next:os.filter(o=>!o.fiado.charged).map(o=>o.fiado.charge).sort()[0],late:sum(o=>o.fiado.overdue),ch:sum(o=>o.fiado.charged&&!o.fiado.overdue),open:sum(o=>!o.fiado.charged),due:os.filter(o=>o.fiado.charged&&!o.fiado.overdue).map(o=>o.fiado.due).sort()[0]};
   }).filter(r=>r.os.length).sort((a,b)=>b.late-a.late||b.ch-a.ch||b.open-a.open);
   const T=f=>rows.reduce((a,r)=>a+r[f],0),blocked=rows.filter(r=>r.late).length;
-  $('cobHead').innerHTML=`<div class="payrow"><b>Próxima cobrança: quarta ${dd(nc)} às 8h</b><span class="small">semana de ${dd(ws)} a ${dd(we)}</span></div>
+  $('cobHead').innerHTML=`<div class="payrow"><b>Próxima cobrança: quarta ${dd(nc)} às 8h</b><span class="small">semanal: semana de ${dd(ws)} a ${dd(we)}</span></div>
     <div class="cobtot"><span>Vencido <b class="owe">${brl(T('late'))}</b>${blocked?` · ${blocked} bloqueado${blocked>1?'s':''}`:''}</span><span>Cobrado, a vencer <b>${brl(T('ch'))}</b></span><span>Ainda não cobrado <b>${brl(T('open'))}</b></span></div>`;
   const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade'].filter(Boolean);
   $('cobWarn').hidden=!miss.length&&S.mail;
   $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no WhatsApp”.'].filter(Boolean).join(' ');
   $('cobs').innerHTML=rows.length?rows.map(r=>{
     const w=r.c.whatsapp.replace(/\D/g,''),sit=r.late?'<span class="pill bad">Vencido · bloqueado</span>':r.ch?`<span class="pill">Cobrado · vence ${dd(r.due)}</span>`:'<span class="pill">Em dia</span>';
-    return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'}</div></td>
-      <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(nc)}</div>`:''}</td><td>${sit}</td>
+    return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'} · ${r.c.cycle==='mensal'?'mensal':'semanal'}</div></td>
+      <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(r.next)}</div>`:''}</td><td>${sit}</td>
       <td class="acts2">${(r.late||r.ch)&&w.length>=10?`<a class="btn mini ready" href="https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(chargeMsg(r.c,r.os))}" target="_blank" rel="noopener">Cobrar no WhatsApp</a>`:''}
       ${(r.late||r.ch)&&r.c.email&&S.mail?`<button class="ghost mini" data-cmail="${r.c.id}">Reenviar e-mail</button>`:''}
       <a class="btn mini ghost" href="/painel/fiado?id=${r.c.id}">Ver fiado</a></td></tr>`}).join('')
@@ -352,6 +352,12 @@ document.addEventListener('change',async e=>{
     const c=S.customers.find(x=>x.id===+t.dataset.fiado);
     try{await api('/api/admin/customers',{method:'PATCH',body:{id:c.id,fiado:t.checked}});c.fiado=t.checked?1:0;toast(`${c.name}: fiado ${t.checked?'liberado':'bloqueado'}`)}
     catch(err){t.checked=!t.checked;if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
+  if(t.dataset.cycle){
+    const c=S.customers.find(x=>x.id===+t.dataset.cycle),old=c.cycle||'semanal';
+    try{await api('/api/admin/customers',{method:'PATCH',body:{id:c.id,cycle:t.value}});toast(`${c.name}: fechamento ${t.value}`);load()}
+    catch(err){t.value=old;if(err.status===401)showLogin(true);toast(err.message)}
     return;
   }
   if(t.dataset.flabel){

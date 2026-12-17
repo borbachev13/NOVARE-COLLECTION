@@ -20,6 +20,9 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   libera sozinho. A aba **Cobrança** do painel mostra vencido, cobrado a vencer e ainda não cobrado,
   com "Cobrar no WhatsApp" (mensagem com o PIX) e "Reenviar e-mail". Para o PIX copia e cola,
   preencha em Configurações a chave PIX, o nome do recebedor e a cidade.
+  Cada revendedor pode ter fechamento **semanal** (padrão) ou **mensal** (aba Clientes). No mensal,
+  o mês fecha no último dia e a cobrança sai na primeira quarta depois, às 8h; vence 5 dias depois.
+  Mudar o fechamento recalcula as datas dos pedidos de fiado em aberto daquele cliente.
 - **Clientes** (`/cadastro`, `/entrar`, `/conta`): o preço só aparece para quem tem conta, e só
   quem tem conta compra (nome, WhatsApp, e-mail e senha; sem endereço). Em "Minha conta" o
   cliente vê os pedidos, o status (aguardando pagamento, pago, pronto para retirada, retirado),
