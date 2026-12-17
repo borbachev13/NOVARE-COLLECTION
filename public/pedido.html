@@ -41,6 +41,7 @@
   </div>
 </div></main>
 <div class="toast" id="toast" role="status"></div>
+<script src="/pix.js"></script>
 <script src="/common.js"></script>
 <script>
 {
@@ -86,8 +87,8 @@ function render(){
   const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');
   const msgs=[
     O.pay==='Fiado'
-      ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` Se quiser acertar por PIX, a chave é ${S.cfg.pix}.`:''}`]
-      :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix?` A chave PIX é ${S.cfg.pix}.`:''} Assim que o pagamento cair, a gente separa tudo.`],
+      ?['Lembrar do fiado',`Oi, ${first}! Passando para lembrar do fiado do pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix&&O.due_cents>0?`\n\nSe quiser acertar agora, PIX copia e cola (já com o valor de ${brl(O.due_cents)}):\n${pixCode({key:S.cfg.pix,name:S.cfg.pix_name||S.cfg.name,city:S.cfg.pix_city,cents:O.due_cents,txid:'PED'+O.code})}`:''}`]
+      :['Lembrar do pagamento',`Oi, ${first}! Recebemos seu pedido ${num(O.code)} (${items}), total de ${brl(O.total_cents)}.${S.cfg.pix&&O.due_cents>0?`\n\nPIX copia e cola (já com o valor de ${brl(O.due_cents)}):\n${pixCode({key:S.cfg.pix,name:S.cfg.pix_name||S.cfg.name,city:S.cfg.pix_city,cents:O.due_cents,txid:'PED'+O.code})}\n\n`:' '}Assim que o pagamento cair, a gente separa tudo.`],
     ['Pagamento confirmado',`Oi, ${first}! Pagamento do pedido ${num(O.code)} confirmado. Já estamos separando sua bolsa.`],
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${num(O.code)}: `],
   ];

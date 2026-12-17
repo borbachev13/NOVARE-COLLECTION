@@ -461,7 +461,7 @@ async function renderConta(){
      <div><b>Total ${brl(o.total_cents)}</b></div>
      ${etq?'<div class="small">Entrega: envio com a etiqueta que você anexou'+(o.ship_cents?` (+ ${brl(o.ship_cents)})`:'')+(o.ship_by&&!['Enviado','Cancelado'].includes(o.status)?` · postagem prevista <b>${esc(shipLabel(o.ship_by,store.cfg.today))}</b>`:'')+'</div>':['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
-     ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix?`<div class="ok"><div>Pague via PIX e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(account.pix)}" aria-label="Chave PIX"><button data-copy="${esc(account.pix)}">Copiar chave PIX</button></div></div>`:''}
+     ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix&&o.due_cents>0?(c=>`<div class="ok"><div>PIX copia e cola de ${brl(o.due_cents)}. Pague e envie o comprovante com o código do pedido.</div><div class="bar"><input readonly value="${esc(c)}" aria-label="PIX copia e cola"><button data-copy="${esc(c)}">Copiar PIX</button></div></div>`)(pixCode({key:account.pix,name:account.pix_name||store.cfg.name,city:account.pix_city,cents:o.due_cents,txid:'PED'+o.code})):''}
      ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+num(o.code))}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
     </article>`}).join(''):'<p>Você ainda não fez pedidos. <a href="/">Ver as bolsas</a></p>';
 }
@@ -535,7 +535,7 @@ function renderCart(){
     const o=lastOrder,wa=(o.whatsapp||'').replace(/\D/g,'');
     b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">Pedido ${esc(num(o.code))}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
     ${o.pay==='Fiado'?'<div>Pedido no <b>fiado</b>. O pagamento fica em aberto e você acerta direto com a loja.</div>'
-      :o.pix?`<div>Pague via PIX na chave abaixo e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix)}"><button data-copy="${esc(o.pix)}">Copiar chave PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
+      :o.pix_code?`<div>Pague com o PIX copia e cola abaixo (já vem com o valor de ${brl(o.total_cents)}) e envie o comprovante com o código do pedido.</div><input id="pixKey" readonly value="${esc(o.pix_code)}" aria-label="PIX copia e cola"><button data-copy="${esc(o.pix_code)}">Copiar PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
     ${wa?`<a class="btn" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent(orderMsg(o))}" target="_blank" rel="noopener">Enviar pedido para a loja</a>`:''}
     ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b>'+(o.ship_by?`<div>Postagem prevista: <b>${esc(shipLabel(o.ship_by,o.today))}</b></div>`:'')+'<div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo WhatsApp quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
     <a class="btn" href="/conta">Ver meus pedidos</a><button class="ghost" id="keepShop">Continuar na loja</button>`;

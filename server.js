@@ -431,7 +431,7 @@ const routes = {
       const delivery = b.delivery === 'etiqueta' ? 'etiqueta' : 'retirada';
       const { code, total, subtotal, discount, ship, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon), delivery, labelId: b.label_id });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
-      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, ship_by: delivery === 'etiqueta' ? shipDateFor(Date.now()) : '', today: brToday(), coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
+      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, ship_by: delivery === 'etiqueta' ? shipDateFor(Date.now()) : '', today: brToday(), coupon, pay, pix: cfg.pix, pix_code: pay === 'PIX' && cfg.pix ? pixCode({ key: cfg.pix, name: cfg.pix_name || cfg.name, city: cfg.pix_city, cents: total, txid: `PED${code}` }) : '', whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
   },
 
