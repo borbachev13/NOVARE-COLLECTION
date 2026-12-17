@@ -89,7 +89,7 @@
     </form>
     <form id="fForgot" novalidate hidden>
       <h1>Esqueci minha senha</h1>
-      <p class="small">Digite o e-mail ou o WhatsApp da sua conta. A loja vai te mandar pelo WhatsApp um link para você mesmo criar a nova senha.</p>
+      <p class="small">Digite o e-mail ou o WhatsApp da sua conta. Você recebe um link para criar a nova senha.</p>
       <label>E-mail ou WhatsApp<input id="fgLogin" autocomplete="username" placeholder="seu@email.com ou (11) 90000-0000"></label>
       <div class="err" id="fgErr" role="alert"></div>
       <button type="submit" id="fgBtn">Pedir nova senha</button>
@@ -351,7 +351,9 @@ $('fForgot').addEventListener('submit',async e=>{
   try{
     const r=await api('/api/conta/esqueci',{method:'POST',body:{login}});
     const w=String(r.whatsapp||'').replace(/\D/g,'');
-    $('fgOk').innerHTML=`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar pelo WhatsApp um link para você criar a nova senha.</div>`
+    $('fgOk').innerHTML=(r.mail
+      ?`<div><b>Pronto!</b> Se houver uma conta com esse e-mail ou WhatsApp, enviamos agora um link para o <b>e-mail da conta</b>. Abra e escolha a nova senha (confira também o spam). Se a sua conta não tem e-mail, a loja vai te mandar o link pelo WhatsApp.</div>`
+      :`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar pelo WhatsApp um link para você criar a nova senha.</div>`)
       +(w?`<a class="btn ghost" href="https://wa.me/${waNum(w)}?text=${encodeURIComponent('Oi! Esqueci minha senha da loja. Meu e-mail/WhatsApp da conta é: '+login)}" target="_blank" rel="noopener">Avisar a loja no WhatsApp</a>`:'');
     $('fgOk').hidden=false;
   }catch(err){$('fgErr').textContent=err.message}

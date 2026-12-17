@@ -50,6 +50,8 @@ Abre em http://localhost:3000, e o painel fica em http://localhost:3000/painel.
 | `PORT` | Porta do servidor | `3000` |
 | `DATA_DIR` | Pasta do banco `loja.db` | `./data` |
 | `SECURE_COOKIE` | Use `1` quando o site estiver em HTTPS | desligado |
+| `RESEND_API_KEY` | Chave do Resend, para mandar o link de nova senha por e-mail. Sem ela, o pedido vai para o painel e a loja manda pelo WhatsApp | desligado |
+| `MAIL_FROM` | Remetente dos e-mails, ex.: `NOVARE COLLECTION <nao-responda@novarecollection.com.br>` (domínio verificado no Resend) | — |
 | `CANONICAL_HOST` | Domínio próprio, ex.: `www.novarecollection.com.br`. Quem abrir outro endereço (como o do Railway) é levado para ele | desligado |
 
 Na primeira vez que roda, o banco vem com 4 produtos de exemplo. Edite ou tire esses

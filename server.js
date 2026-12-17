@@ -22,6 +22,12 @@ const SECURE_COOKIE = process.env.SECURE_COOKIE === '1';
 const CANONICAL_HOST = (process.env.CANONICAL_HOST || '').trim().toLowerCase();
 // Clientes criados no painel sem e-mail recebem um e-mail interno, que nunca aparece.
 const NO_EMAIL = '@sem-email.novare';
+// E-mail (só para o link de nova senha), pelo Resend. Sem RESEND_API_KEY, nada é enviado e o pedido
+// vai para o painel, como antes. MAIL_FROM ex.: NOVARE COLLECTION <nao-responda@novarecollection.com.br>
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const RESEND_API_URL = process.env.RESEND_API_URL || 'https://api.resend.com/emails';
+const MAIL_FROM = process.env.MAIL_FROM || '';
+const MAIL_ON = !!(RESEND_API_KEY && MAIL_FROM);
 const PUBLIC = path.join(__dirname, 'public');
 // A loja só trabalha com retirada (não envia).
 // Retirada: ... Pronto para retirada → Retirado. Envio com etiqueta do cliente: ... Pago → Enviado.
@@ -436,9 +442,15 @@ const routes = {
     if (!login) bad('Digite seu e-mail ou WhatsApp');
     g.fail(); // conta como tentativa: no máximo alguns pedidos por IP a cada 15 minutos
     const c = login.includes('@') ? db.prepare('SELECT * FROM customers WHERE email=?').get(login) : byPhone(login);
-    if (c) db.prepare('UPDATE customers SET reset_at=? WHERE id=?').run(Date.now(), c.id);
+    if (c) {
+      // Com e-mail na conta: o link vai direto para o e-mail (no máximo um a cada 2 minutos).
+      // Sem e-mail (ou sem o serviço configurado): o pedido aparece no painel para a loja mandar pelo WhatsApp.
+      const recent = c.reset_exp && c.reset_exp - 864e5 > Date.now() - 120e3;
+      if (MAIL_ON && !noEmail(c)) { if (!recent) sendResetMail(c, siteUrl(req)).catch(e => console.error('E-mail de nova senha:', e.message)); }
+      else db.prepare('UPDATE customers SET reset_at=? WHERE id=?').run(Date.now(), c.id);
+    }
     const cfg = getCfg();
-    return { ok: true, whatsapp: cfg.whatsapp };
+    return { ok: true, whatsapp: cfg.whatsapp, mail: MAIL_ON }; // mesma resposta exista ou não a conta
   },
 
   // Link de nova senha: o cliente escolhe a própria senha (vale 24 h e uma vez só).
@@ -689,9 +701,7 @@ const routes = {
   'POST /api/admin/customers/resetlink': async req => {
     const id = Math.floor(+(await readJson(req)).id);
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
-    const token = crypto.randomBytes(24).toString('hex');
-    db.prepare('UPDATE customers SET reset_hash=?, reset_exp=?, reset_at=0 WHERE id=?').run(crypto.createHash('sha256').update(token).digest('hex'), Date.now() + 864e5, id);
-    return { path: `/nova-senha?t=${token}` };
+    return { path: newResetLink(id) };
   },
 
   'POST /api/admin/customers/reset': async req => {
@@ -890,6 +900,28 @@ function serveVideo(req, res, file) {
 
 // Prévia do link (WhatsApp, Instagram etc.): a página já sai do servidor com título, descrição e foto.
 const escAttr = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Link de nova senha: guarda só o hash do código; vale 24 h e uma vez só (um novo cancela o anterior).
+function newResetLink(id) {
+  const token = crypto.randomBytes(24).toString('hex');
+  db.prepare('UPDATE customers SET reset_hash=?, reset_exp=?, reset_at=0 WHERE id=?').run(crypto.createHash('sha256').update(token).digest('hex'), Date.now() + 864e5, id);
+  return `/nova-senha?t=${token}`;
+}
+const siteUrl = req => CANONICAL_HOST ? `https://${CANONICAL_HOST}` : origin(req);
+async function sendResetMail(c, base) {
+  const cfg = getCfg(), link = base + newResetLink(c.id), first = String(c.name).split(' ')[0];
+  const html = `<div style="font-family:Georgia,serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#2a1d16;background:#f7f1e7">
+    <div style="letter-spacing:6px;color:#94692c;font-size:14px">${escAttr(cfg.name)}</div>
+    <h1 style="font-weight:500;font-size:28px;margin:18px 0 8px">Crie sua nova senha</h1>
+    <p style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">Oi, ${escAttr(first)}! Recebemos um pedido para criar uma nova senha na sua conta. Clique no botão e escolha a senha:</p>
+    <p style="margin:24px 0"><a href="${escAttr(link)}" style="background:#2a1d16;color:#f7f1e7;padding:14px 26px;text-decoration:none;font-family:Arial,sans-serif;font-size:15px;display:inline-block">Criar nova senha</a></p>
+    <p style="font-family:Arial,sans-serif;font-size:13px;color:#6c5e52;line-height:1.6">O link vale por 24 horas e só pode ser usado uma vez. Se não foi você que pediu, é só ignorar este e-mail: sua senha continua a mesma.</p></div>`;
+  const text = `Oi, ${first}! Para criar uma nova senha na ${cfg.name}, abra este link: ${link}\n\nO link vale por 24 horas e só pode ser usado uma vez. Se não foi você que pediu, ignore este e-mail.`;
+  const r = await fetch(RESEND_API_URL, {
+    method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: MAIL_FROM, to: [c.email], subject: `Crie sua nova senha · ${cfg.name}`, html, text }),
+  });
+  if (!r.ok) throw new Error(`Resend respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
+}
 function origin(req) {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
   const proto = String(req.headers['x-forwarded-proto'] || (SECURE_COOKIE ? 'https' : 'http')).split(',')[0].trim();
@@ -979,6 +1011,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`Loja no ar: http://localhost:${PORT}  ·  painel: http://localhost:${PORT}/painel`);
   console.log(`Banco de dados em: ${path.join(DATA_DIR, 'loja.db')}`);
+  console.log(MAIL_ON ? `E-mail de nova senha: ligado (${MAIL_FROM})` : 'E-mail de nova senha: desligado (defina RESEND_API_KEY e MAIL_FROM para ligar)');
   if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos, clientes e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
   cleanUploads();
   cleanLabels();
