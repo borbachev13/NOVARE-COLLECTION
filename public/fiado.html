@@ -31,6 +31,7 @@
           <div class="small" id="since"></div>
           <form class="catnew" id="payForm"><label>Registrar pagamento (R$)<input id="payVal" inputmode="decimal" placeholder="Ex.: 300,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
           <p class="small">O valor abate do pedido mais antigo para o mais novo. Se não fechar um pedido, ele fica com pagamento parcial.</p>
+          <div id="pixBox"></div>
           <a class="btn ready" id="send" target="_blank" rel="noopener">Enviar resumo pelo WhatsApp</a>
           <button class="ghost" id="settle">Marcar tudo como pago</button>
           <p class="small">“Enviar resumo” abre o WhatsApp do cliente com a lista dos pedidos em aberto, o total e a sua chave PIX. Você revisa antes de enviar.</p>
@@ -43,11 +44,13 @@
 </div></main>
 <div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
+<script src="/pix.js"></script>
 <script>
 {
 const id=+new URLSearchParams(location.search).get('id');
 let S=null,C=null;
 const date=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'});
+const dd=x=>x?x.split('-').reverse().slice(0,2).join('/'):'';
 const itemTxt=i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`;
 async function load(){
   try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
@@ -65,17 +68,19 @@ function render(){
   $('total').textContent=brl(total);$('total').classList.toggle('owe',total>0);
   $('since').textContent=open.length?`${open.length} ${open.length===1?'pedido':'pedidos'} em aberto, o mais antigo de ${date(open[0].created_at)}`:'Nada em aberto.';
   $('open').innerHTML=open.length?`<table><thead><tr><th>Pedido</th><th>Itens</th><th>Valor</th><th>Falta</th><th></th></tr></thead><tbody>${open.map(o=>`<tr>
-    <td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a><div class="small">${date(o.created_at)} · ${esc(o.status)}</div></td>
+    <td><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a><div class="small">${date(o.created_at)} · ${esc(o.status)}</div>${o.fiado?`<div class="small ${o.fiado.overdue?'owe':''}">${o.fiado.overdue?'venceu':o.fiado.charged?'vence':'cobra em'} ${dd(o.fiado.overdue||o.fiado.charged?o.fiado.due:o.fiado.charge)}</div>`:''}</td>
     <td>${o.items.map(i=>esc(itemTxt(i))).join('<br>')}</td><td>${brl(o.total_cents)}${o.paid_cents?`<div class="small">pago ${brl(o.paid_cents)}</div>`:''}</td><td><b class="owe">${brl(o.due_cents)}</b></td>
     <td><button class="ghost mini" data-pay="${esc(o.code)}">Quitar</button></td></tr>`).join('')}</tbody></table>`:'<p>Nenhum fiado em aberto.</p>';
   const pays=mine.flatMap(o=>o.payments.map(p=>({...p,code:o.code}))).sort((a,b)=>b.created_at-a.created_at);
   $('hist').innerHTML=pays.length?pays.map(p=>`<div class="payrow small"><span>${new Date(p.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})} · pedido ${esc(num(p.code))}</span><span><b>${brl(p.amount_cents)}</b> <button class="mini ghost" data-undo="${p.id}">Desfazer</button></span></div>`).join(''):'<p class="small">Nenhum pagamento registrado ainda.</p>';
   $('payForm').hidden=!open.length;$('payVal').placeholder=`Até ${brl(total)}`;
   $('paid').innerHTML=done.length?done.sort((a,b)=>b.created_at-a.created_at).map(o=>`<div class="small"><a href="/painel/pedido?code=${encodeURIComponent(o.code)}">${esc(num(o.code))}</a> · ${date(o.created_at)} · ${brl(o.total_cents)}</div>`).join(''):'<p class="small">Nenhum fiado quitado ainda.</p>';
+  const pixTotal=total&&S.cfg.pix?pixCode({key:S.cfg.pix,name:S.cfg.pix_name||S.cfg.name,city:S.cfg.pix_city,cents:total,txid:'FIADO'+C.id}):'';
   const w=C.whatsapp.replace(/\D/g,'');
   const msg=[`Oi, ${C.name.split(' ')[0]}! Segue o resumo do seu fiado na ${S.cfg.name}:`,'',
     ...open.map(o=>`• Pedido ${num(o.code)} (${date(o.created_at)}): ${o.items.map(itemTxt).join(', ')} · ${o.paid_cents?`${brl(o.total_cents)}, já pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:brl(o.total_cents)}`),'',
-    `*Total em aberto: ${brl(total)}*`,S.cfg.pix?`Para pagar por PIX, a chave é ${S.cfg.pix}.`:'','Qualquer dúvida, é só chamar!'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
+    `*Total em aberto: ${brl(total)}*`,...(pixTotal?['','PIX copia e cola (já com o valor):',pixTotal]:S.cfg.pix?[`Para pagar por PIX, a chave é ${S.cfg.pix}.`]:[]),'Qualquer dúvida, é só chamar!'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
+  $('pixBox').innerHTML=pixTotal?`<div class="small"><b>PIX copia e cola de ${brl(total)}</b></div><div class="bar"><input readonly value="${esc(pixTotal)}" aria-label="PIX copia e cola"><button class="ghost" data-copytxt="${esc(pixTotal)}">Copiar PIX</button></div>`:'';
   $('send').hidden=!open.length||w.length<10;$('send').href=`https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(msg)}`;
   $('settle').hidden=!open.length;
 }
@@ -87,6 +92,7 @@ $('payForm').addEventListener('submit',e=>{
 });
 let alertMsg='';
 document.addEventListener('click',e=>{
+  const cp=e.target.closest('[data-copytxt]');if(cp){navigator.clipboard.writeText(cp.dataset.copytxt).then(()=>toast('PIX copiado'),()=>toast('Selecione e copie'));return}
   const u=e.target.closest('[data-undo]');if(u){if(confirm('Desfazer este pagamento?'))act(()=>api('/api/admin/payments',{method:'DELETE',body:{id:+u.dataset.undo}}),'Pagamento desfeito');return}
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.pay)act(()=>api('/api/admin/orders',{method:'PATCH',body:{code:b.dataset.pay,paid:true}}),`Pedido ${num(b.dataset.pay)} marcado como pago`);

@@ -563,3 +563,6 @@ th{font-weight:500}
 .kit{border-top:1px solid var(--line);padding-top:16px;display:grid;gap:10px}
 .kitbtns{display:flex;gap:8px;flex-wrap:wrap}
 .kit .mini{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+/* cobrança semanal */
+.cobtot{display:flex;gap:24px;flex-wrap:wrap;font-size:15px}
+.cobtot b{font-family:var(--serif);font-size:22px;margin-left:6px}

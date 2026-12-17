@@ -33,6 +33,7 @@
       <button id="tProd">Produtos</button>
       <button id="tCat">Categorias</button>
       <button id="tCli">Clientes</button>
+      <button id="tCob">Cobrança</button>
       <button id="tCup">Cupons</button>
       <button id="tCfg">Configurações</button>
     </div>
@@ -61,6 +62,13 @@
       <div class="bar" style="justify-content:space-between"><p class="note" style="margin:0;flex:1 1 280px">Para tirar uma bolsa da loja sem apagar, clique em “Editar” e desmarque “Mostrar na loja”. “Excluir” apaga de vez; os pedidos antigos continuam aqui.</p><a class="btn" href="/painel/produto">Adicionar produto</a></div>
       <p class="note"><b>Arraste</b> as bolsas para mudar a ordem da vitrine (no celular, segure a bolsa e arraste; no teclado, selecione a linha e use as setas). A ordem salva sozinha.</p>
       <div id="prods"></div>
+    </div>
+
+    <div id="pCob" hidden>
+      <div class="fiadosum" id="cobHead"></div>
+      <div class="warn" id="cobWarn" hidden></div>
+      <p class="note">A semana vai de sábado a sexta. Toda quarta às 8h, quem tem fiado e e-mail recebe o extrato com o PIX copia e cola. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Revendedor</th><th>Vencido</th><th>Cobrado, a vencer</th><th>Próxima cobrança</th><th>Situação</th><th></th></tr></thead><tbody id="cobs"></tbody></table></div>
     </div>
 
     <div id="pCup" hidden>
@@ -105,7 +113,9 @@
           <label>Nome da loja<input id="cName" required maxlength="40"></label>
           <label>Nome do drop<input id="cDrop" required maxlength="60"></label>
           <label>Abertura do drop<input id="cDate" type="datetime-local"></label>
-          <label>Chave PIX<input id="cPix" maxlength="120"></label>
+          <label>Chave PIX<input id="cPix" maxlength="120" placeholder="E-mail, CPF/CNPJ, +5511999990000 ou chave aleatória"></label>
+          <label>Nome do recebedor do PIX<input id="cPixName" maxlength="60" placeholder="Como aparece no banco"></label>
+          <label>Cidade do recebedor do PIX<input id="cPixCity" maxlength="40" placeholder="Ex.: São Paulo"></label>
           <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
         </div>
         <div class="cfg" style="margin-top:14px"><label>Taxa do envio com etiqueta, por bolsa (R$)<input id="cFee" inputmode="decimal" placeholder="0,50"></label>
@@ -121,6 +131,7 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/common.js"></script>
+<script src="/pix.js"></script>
 <script>
 {
 let S=null,tab='Ped';
@@ -149,7 +160,7 @@ function render(){
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
-  renderOrders();renderProds();renderCats();renderClis();renderCfg();loadCups();
+  renderOrders();renderProds();renderCats();renderClis();renderCob();renderCfg();loadCups();
 }
 
 /* períodos (pelo horário deste aparelho); a semana começa no domingo */
@@ -244,8 +255,44 @@ function renderCats(){
     <span class="small" style="grid-column:1/-1">${n} ${n===1?'bolsa':'bolsas'}</span></form>`}).join('')
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
-function renderCfg(){const c=S.cfg;$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cup:'#cupons',Cfg:'#configuracoes'};
+/* ---------- cobrança semanal do fiado ---------- */
+const dd=x=>x?x.split('-').reverse().slice(0,2).join('/'):'';
+const addD=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+// Próxima quarta de cobrança (hoje, se for quarta antes das 8h).
+function nextCharge(){const wd=new Date(S.today+'T00:00:00Z').getUTCDay();let n=(3-wd+7)%7;if(n===0&&S.now_min>=480)n=7;return addD(S.today,n)}
+function chargeMsg(c,os){
+  const charged=os.filter(o=>o.fiado.charged),total=charged.reduce((a,o)=>a+o.due_cents,0),due=charged.map(o=>o.fiado.due).sort().pop();
+  const code=S.cfg.pix?pixCode({key:S.cfg.pix,name:S.cfg.pix_name||S.cfg.name,city:S.cfg.pix_city,cents:total,txid:'FIADO'+c.id}):'';
+  return [`Oi, ${c.name.split(' ')[0]}! Segue o seu fiado da semana na ${S.cfg.name}:`,'',
+    ...charged.map(o=>`• Pedido ${num(o.code)} (${new Date(o.created_at).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})}): ${o.items.map(i=>`${i.qty}x ${i.name}`).join(', ')} · ${brl(o.due_cents)}${o.fiado.overdue?' (vencido)':''}`),'',
+    `*Total: ${brl(total)}*`,`Vencimento: ${dd(due)}. Depois disso o fiado fica bloqueado até o pagamento.`,
+    ...(code?['','PIX copia e cola (já com o valor):',code]:[]),'','Depois de pagar, me manda o comprovante. Obrigado!'].join('\n');
+}
+function renderCob(){
+  const nc=nextCharge(),we=addD(nc,-5),ws=addD(we,-6);
+  const rows=S.customers.map(c=>{
+    const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);
+    const sum=f=>os.filter(f).reduce((a,o)=>a+o.due_cents,0);
+    return {c,os,late:sum(o=>o.fiado.overdue),ch:sum(o=>o.fiado.charged&&!o.fiado.overdue),open:sum(o=>!o.fiado.charged),due:os.filter(o=>o.fiado.charged&&!o.fiado.overdue).map(o=>o.fiado.due).sort()[0]};
+  }).filter(r=>r.os.length).sort((a,b)=>b.late-a.late||b.ch-a.ch||b.open-a.open);
+  const T=f=>rows.reduce((a,r)=>a+r[f],0),blocked=rows.filter(r=>r.late).length;
+  $('cobHead').innerHTML=`<div class="payrow"><b>Próxima cobrança: quarta ${dd(nc)} às 8h</b><span class="small">semana de ${dd(ws)} a ${dd(we)}</span></div>
+    <div class="cobtot"><span>Vencido <b class="owe">${brl(T('late'))}</b>${blocked?` · ${blocked} bloqueado${blocked>1?'s':''}`:''}</span><span>Cobrado, a vencer <b>${brl(T('ch'))}</b></span><span>Ainda não cobrado <b>${brl(T('open'))}</b></span></div>`;
+  const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade'].filter(Boolean);
+  $('cobWarn').hidden=!miss.length&&S.mail;
+  $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no WhatsApp”.'].filter(Boolean).join(' ');
+  $('cobs').innerHTML=rows.length?rows.map(r=>{
+    const w=r.c.whatsapp.replace(/\D/g,''),sit=r.late?'<span class="pill bad">Vencido · bloqueado</span>':r.ch?`<span class="pill">Cobrado · vence ${dd(r.due)}</span>`:'<span class="pill">Em dia</span>';
+    return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'}</div></td>
+      <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(nc)}</div>`:''}</td><td>${sit}</td>
+      <td class="acts2">${(r.late||r.ch)&&w.length>=10?`<a class="btn mini ready" href="https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(chargeMsg(r.c,r.os))}" target="_blank" rel="noopener">Cobrar no WhatsApp</a>`:''}
+      ${(r.late||r.ch)&&r.c.email&&S.mail?`<button class="ghost mini" data-cmail="${r.c.id}">Reenviar e-mail</button>`:''}
+      <a class="btn mini ghost" href="/painel/fiado?id=${r.c.id}">Ver fiado</a></td></tr>`}).join('')
+    :'<tr><td colspan="6">Nenhum fiado em aberto.</td></tr>';
+}
+
+function renderCfg(){const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
 
@@ -267,7 +314,7 @@ document.addEventListener('submit',async e=>{
     }
     if(f.id==='cfgForm'){
       const d=$('cDate').value;
-      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,whatsapp:$('cWa').value,pickup:$('cPickup').value,label_fee:toCents($('cFee').value),ship_cutoff:$('cCut').value||'13:15'}});
+      await api('/api/admin/config',{method:'PUT',body:{name:$('cName').value,drop:$('cDrop').value,date:d?new Date(d).toISOString():'',pix:$('cPix').value,pix_name:$('cPixName').value,pix_city:$('cPixCity').value,whatsapp:$('cWa').value,pickup:$('cPickup').value,label_fee:toCents($('cFee').value),ship_cutoff:$('cCut').value||'13:15'}});
       toast('Configurações salvas');load();
     }
   }catch(err){if(err.status===401)showLogin(true);toast(err.message)}
@@ -287,7 +334,12 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(/^t(Ped|Prod|Cat|Cli|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(/^t(Ped|Prod|Cat|Cli|Cob|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(t.dataset.cmail){
+    try{await api('/api/admin/customers/charge-mail',{method:'POST',body:{id:+t.dataset.cmail}});toast('Extrato enviado por e-mail')}
+    catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+    return;
+  }
   if(t.dataset.delorder){
     const o=S.orders.find(x=>x.code===t.dataset.delorder);
     if(!confirm(`Excluir o pedido ${num(o.code)} de ${o.name} (${brl(o.total_cents)}) de vez?${o.status!=='Cancelado'?' As bolsas voltam para o estoque.':''} Não dá para desfazer.`))return;

@@ -13,6 +13,13 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   **Pagamento**: PIX para todos. **Fiado** só para os clientes que você liberar na aba Clientes
   (o servidor confere). No fiado, o pagamento é marcado à parte: o cliente pode retirar antes de
   pagar, e o painel mostra o "Fiado a receber" e quanto cada cliente deve.
+- **Cobrança semanal do fiado**: a semana vai de sábado a sexta. Toda quarta às 8h (Brasília) o
+  servidor manda por e-mail, para cada revendedor com fiado, o extrato da semana fechada e das
+  anteriores, com o PIX copia e cola já com o valor. Vence na segunda (5 dias depois). Quem passa
+  do vencimento fica com o fiado bloqueado (só compra no PIX) até pagar; ao registrar o pagamento,
+  libera sozinho. A aba **Cobrança** do painel mostra vencido, cobrado a vencer e ainda não cobrado,
+  com "Cobrar no WhatsApp" (mensagem com o PIX) e "Reenviar e-mail". Para o PIX copia e cola,
+  preencha em Configurações a chave PIX, o nome do recebedor e a cidade.
 - **Clientes** (`/cadastro`, `/entrar`, `/conta`): o preço só aparece para quem tem conta, e só
   quem tem conta compra (nome, WhatsApp, e-mail e senha; sem endereço). Em "Minha conta" o
   cliente vê os pedidos, o status (aguardando pagamento, pago, pronto para retirada, retirado),
