@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS orders(
   code TEXT PRIMARY KEY, created_at INTEGER NOT NULL, name TEXT NOT NULL, whatsapp TEXT NOT NULL,
   email TEXT, cep TEXT NOT NULL, address TEXT NOT NULL, pay TEXT NOT NULL,
   ship_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS coupons(
+  code TEXT PRIMARY KEY, kind TEXT NOT NULL, value INTEGER NOT NULL, min_cents INTEGER NOT NULL DEFAULT 0,
+  max_uses INTEGER NOT NULL DEFAULT 0, once INTEGER NOT NULL DEFAULT 0, expires TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_code TEXT NOT NULL, amount_cents INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(
@@ -85,6 +89,8 @@ CREATE TABLE IF NOT EXISTS order_items(
   add('orders', 'customer_id', 'INTEGER');
   add('orders', 'tracking', "TEXT NOT NULL DEFAULT ''");      // código de rastreio (pedidos antigos)
   add('orders', 'origin', "TEXT NOT NULL DEFAULT 'site'");    // 'site' ou 'painel' (venda manual)
+  add('orders', 'coupon', "TEXT NOT NULL DEFAULT ''");        // cupom usado
+  add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   // Pagamento separado da retirada (um fiado pode ser retirado antes de pago).
   if (add('orders', 'paid', 'INTEGER NOT NULL DEFAULT 0'))
@@ -264,8 +270,28 @@ const phoneKey = w => { let d = String(w || '').replace(/\D/g, ''); if (d.length
 const byPhone = w => { const k = phoneKey(w); return k.length >= 10 ? db.prepare('SELECT * FROM customers').all().find(c => phoneKey(c.whatsapp) === k) : null; };
 const noEmail = c => String(c.email).endsWith(NO_EMAIL);
 
+/* ---------- cupons ---------- */
+const normCoupon = v => String(v || '').trim().toUpperCase().replace(/\s+/g, '');
+const couponUses = code => db.prepare("SELECT COUNT(*) n FROM orders WHERE coupon=? AND status<>'Cancelado'").get(code).n;
+// Confere o cupom para um cliente e um subtotal; devolve o desconto em centavos ou recusa com o motivo.
+function evalCoupon(raw, customerId, subtotal) {
+  const code = normCoupon(raw);
+  const k = db.prepare('SELECT * FROM coupons WHERE code=?').get(code);
+  if (!k || !k.active) bad('Cupom inválido ou encerrado');
+  if (k.expires && new Date(k.expires) < new Date()) bad('Esse cupom já expirou');
+  if (k.max_uses && couponUses(code) >= k.max_uses) bad('Esse cupom já atingiu o limite de usos');
+  if (k.once && db.prepare("SELECT 1 FROM orders WHERE coupon=? AND customer_id=? AND status<>'Cancelado'").get(code, customerId)) bad('Você já usou esse cupom');
+  if (subtotal < k.min_cents) bad(`Esse cupom vale para pedidos a partir de ${(k.min_cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`);
+  const discount = Math.min(subtotal, k.kind === 'percent' ? Math.round(subtotal * k.value / 100) : k.value);
+  return { code, discount, kind: k.kind, value: k.value };
+}
+const subtotalOf = items => items.slice(0, 30).reduce((a, it) => {
+  const p = db.prepare('SELECT price_cents FROM products WHERE id=? AND active=1').get(+it?.id);
+  return a + (p ? p.price_cents * Math.max(0, Math.floor(+it?.qty || 0)) : 0);
+}, 0);
+
 // Cria um pedido (loja ou venda manual). items: [{id,size,qty,price_cents?}]. Precisa estar dentro de tx().
-function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin = false }) {
+function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin = false, coupon = '' }) {
   if (!items.length) bad('Nenhum item no pedido');
   const lines = [];
   for (const it of items.slice(0, 30)) {
@@ -280,12 +306,14 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
     db.prepare('UPDATE stock SET qty=CASE WHEN unlimited THEN qty ELSE qty-? END, sold=sold+? WHERE product_id=? AND size=?').run(qty, qty, p.id, s.size);
     lines.push({ product_id: p.id, name: p.name, size: s.size, sku: s.sku, qty, price_cents: price, cost_cents: p.cost_cents });
   }
-  const total = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
+  const subtotal = lines.reduce((a, l) => a + l.qty * l.price_cents, 0);
+  const cp = coupon ? evalCoupon(coupon, c.id, subtotal) : null; // conferido de novo aqui, na hora do pedido
+  const discount = cp ? cp.discount : 0, total = subtotal - discount;
   const code = newCode();
-  db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', PICKUP, pay, 0, total, status, c.id, origin);
+  db.prepare('INSERT INTO orders(code,created_at,name,whatsapp,email,cep,address,pay,ship_cents,total_cents,status,customer_id,origin,coupon,discount_cents) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', PICKUP, pay, 0, total, status, c.id, origin, cp ? cp.code : '', discount);
   for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
-  return { code, total, lines };
+  return { code, total, subtotal, discount, coupon: cp ? cp.code : '', lines };
 }
 
 function readContact(b, emailOptional = false) {
@@ -318,10 +346,20 @@ const routes = {
     const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) bad('Carrinho vazio');
     return tx(() => {
-      const { code, total, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay });
+      const { code, total, subtotal, discount, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon) });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
-      return { code, total_cents: total, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
+      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, coupon, pay, pix: cfg.pix, whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
+  },
+
+  // Confere o cupom antes do pedido, para mostrar o desconto no checkout.
+  'POST /api/coupon': async req => {
+    const me = getCustomer(req);
+    if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const b = await readJson(req);
+    const subtotal = subtotalOf(Array.isArray(b.items) ? b.items : []);
+    const r = evalCoupon(b.code, me.id, subtotal);
+    return { code: r.code, discount_cents: r.discount, subtotal_cents: subtotal, total_cents: subtotal - r.discount, label: r.kind === 'percent' ? `${r.value}% de desconto` : 'desconto' };
   },
 
   /* ----- conta do cliente ----- */
@@ -395,6 +433,36 @@ const routes = {
     return { ok: true };
   },
   'POST /api/logout': (req, res) => { setCookie(res, 'adm', '', 0, 'Strict'); return { ok: true }; },
+
+  'GET /api/admin/coupons': () => db.prepare('SELECT * FROM coupons ORDER BY created_at DESC').all().map(k => ({
+    ...k, active: !!k.active, once: !!k.once, uses: couponUses(k.code),
+    discounted_cents: db.prepare("SELECT COALESCE(SUM(discount_cents),0) s FROM orders WHERE coupon=? AND status<>'Cancelado'").get(k.code).s,
+  })),
+  'PUT /api/admin/coupons': async req => {
+    const b = await readJson(req);
+    const code = normCoupon(b.code);
+    if (!/^[A-Z0-9_-]{3,20}$/.test(code)) bad('Código do cupom: de 3 a 20 letras ou números, sem espaço');
+    const kind = b.kind === 'fixed' ? 'fixed' : 'percent';
+    const value = Math.round(+b.value);
+    if (kind === 'percent' && !(value >= 1 && value <= 100)) bad('A porcentagem vai de 1 a 100');
+    if (kind === 'fixed' && !(value >= 1)) bad('Informe o valor do desconto');
+    const min = Math.max(0, Math.round(+b.min_cents || 0)), max = Math.max(0, Math.floor(+b.max_uses || 0));
+    const expires = str(b.expires, 30, false);
+    if (expires && isNaN(new Date(expires))) bad('Data de validade inválida');
+    const exists = db.prepare('SELECT 1 FROM coupons WHERE code=?').get(code);
+    if (exists && !b.edit) bad('Já existe um cupom com esse código');
+    db.prepare(`INSERT INTO coupons(code,kind,value,min_cents,max_uses,once,expires,active,created_at) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(code) DO UPDATE SET kind=excluded.kind,value=excluded.value,min_cents=excluded.min_cents,max_uses=excluded.max_uses,once=excluded.once,expires=excluded.expires,active=excluded.active`)
+      .run(code, kind, value, min, max, b.once ? 1 : 0, expires, b.active === false ? 0 : 1, Date.now());
+    return { ok: true, code };
+  },
+  'DELETE /api/admin/coupons': async req => {
+    const code = normCoupon((await readJson(req)).code);
+    // Cupom já usado não é apagado (os pedidos guardam o nome); ele só é desativado.
+    if (couponUses(code) || db.prepare('SELECT 1 FROM orders WHERE coupon=?').get(code)) { db.prepare('UPDATE coupons SET active=0 WHERE code=?').run(code); return { ok: true, deactivated: true }; }
+    db.prepare('DELETE FROM coupons WHERE code=?').run(code);
+    return { ok: true };
+  },
 
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
@@ -674,9 +742,9 @@ const routes = {
 
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
-    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'total', 'pagamento', 'pago', 'falta', 'status']]
+    const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'cupom', 'desconto', 'total', 'pagamento', 'pago', 'falta', 'status']]
       .concat(getOrders().map(o => [o.code, new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), o.name, o.whatsapp, o.email, o.cep, o.address,
-        o.items.map(i => `${i.qty}x ${i.name} ${i.size}${i.sku ? ' [' + i.sku + ']' : ''}`).join(' | '), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, (o.paid_cents / 100).toFixed(2).replace('.', ','), (o.due_cents / 100).toFixed(2).replace('.', ','), o.status]));
+        o.items.map(i => `${i.qty}x ${i.name} ${i.size}${i.sku ? ' [' + i.sku + ']' : ''}`).join(' | '), o.coupon, (o.discount_cents / 100).toFixed(2).replace('.', ','), (o.total_cents / 100).toFixed(2).replace('.', ','), o.pay, (o.paid_cents / 100).toFixed(2).replace('.', ','), (o.due_cents / 100).toFixed(2).replace('.', ','), o.status]));
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="pedidos.csv"', 'Cache-Control': 'no-store' });
     res.end('\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
   },

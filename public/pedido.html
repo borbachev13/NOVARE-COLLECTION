@@ -70,7 +70,7 @@ function render(){
   const profit=O.items.reduce((a,i)=>a+i.qty*(i.price_cents-(i.cost_cents||0)),0),hasCost=O.items.some(i=>i.cost_cents);
   $('items').innerHTML=O.items.map(i=>`<tr><td>${esc(i.name)}${['U','Único'].includes(i.size)?'':`<div class="small">${esc(i.size)}</div>`}${i.sku?`<div class="small">SKU ${esc(i.sku)}</div>`:''}</td><td>${i.qty}</td><td>${brl(i.price_cents)}</td><td>${brl(i.qty*i.price_cents)}</td>
     <td>${i.cost_cents?brl(i.qty*(i.price_cents-i.cost_cents)):'<span class="small">sem custo</span>'}</td></tr>`).join('');
-  $('tot').innerHTML=`<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit)}</span></div>`:''}`;
+  $('tot').innerHTML=`${O.discount_cents?`<div><span>Subtotal</span><span>${brl(O.total_cents+O.discount_cents)}</span></div><div><span>Cupom ${esc(O.coupon)}</span><span>− ${brl(O.discount_cents)}</span></div>`:''}<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit-(O.discount_cents||0))}</span></div>`:''}`;
   $('pickup').textContent=O.address&&O.address!=='Retirada no local'?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
   const c=S.customers.find(x=>x.id===O.customer_id);
   const wa=O.whatsapp.replace(/\D/g,'');

@@ -17,6 +17,9 @@ dependência: só Node.js 22.13 ou mais novo, que já vem com o SQLite embutido.
   o local de retirada e a chave PIX, e muda os dados e a senha.
 - **Painel** (`/painel`): pedidos, produtos (arraste para ordenar a vitrine), categorias,
   clientes (com senha provisória para quem esqueceu a senha), configurações e CSV.
+- **Cupons** (aba Cupons do painel): porcentagem ou valor fixo, pedido mínimo, limite de usos,
+  uma vez por cliente e validade. O cliente aplica no checkout e vê o desconto; o servidor confere
+  de novo na hora do pedido. Pedidos cancelados não contam como uso, e o desconto sai do lucro.
 - **Nova venda** (`/painel/venda`): venda de balcão ou WhatsApp. Escolhe ou cadastra o cliente
   (e-mail opcional), as bolsas (preço ajustável) e PIX ou fiado (com entrada). Cliente sem e-mail
   entra no site com o WhatsApp e uma senha provisória; se ele se cadastrar com o mesmo WhatsApp,

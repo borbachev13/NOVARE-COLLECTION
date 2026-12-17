@@ -344,6 +344,7 @@ async function renderConta(){
      <div class="small">${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} · <span class="${o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado'?'owe':''}">${esc(payLabel(o))}</span></div>
      ${o.status==='Cancelado'?'':`<ol class="steps2" style="grid-template-columns:repeat(${steps.length},minmax(0,1fr))">${steps.map((s,k)=>`<li class="${k<=si?'done':''}">${s}</li>`).join('')}</ol>`}
      <div>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'} · ${brl(i.price_cents*i.qty)}`).join('<br>')}</div>
+     ${o.discount_cents?`<div class="small">Cupom ${esc(o.coupon)}: − ${brl(o.discount_cents)}</div>`:''}
      <div><b>Total ${brl(o.total_cents)}</b></div>
      ${['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
@@ -367,11 +368,26 @@ $('logoutBtn').addEventListener('click',async()=>{await api('/api/conta/sair',{m
 // Número com DDI do Brasil (55) se a loja cadastrou só DDD + número.
 const waNum=w=>w.length<=11?'55'+w:w;
 // Mensagem com o pedido completo, para o cliente mandar à loja pelo WhatsApp.
+// Cupom aplicado no checkout (conferido no servidor de novo na hora do pedido).
+let applied=null;
+function totHtml(){
+  const st=sub(),d=applied?Math.min(applied.discount_cents,st):0;
+  return (d?`<div><span>Subtotal</span><span>${brl(st)}</span></div><div class="disc"><span>Cupom ${esc(applied.code)}</span><span>− ${brl(d)}</span></div>`:'')+`<div class="big"><span>Total</span><span>${brl(st-d)}</span></div>`;
+}
+async function applyCoupon(){
+  const code=$('cpIn').value.trim();if(!code){$('cpMsg').textContent='Digite o cupom.';return}
+  $('cpBtn').disabled=true;
+  try{const r=await api('/api/coupon',{method:'POST',body:{code,items:cart.map(i=>({id:i.id,qty:i.qty}))}});
+    applied={code:r.code,discount_cents:r.discount_cents,label:r.label};$('cpIn').value=r.code;$('cpMsg').textContent=`Cupom ${r.code} aplicado: ${r.label} (− ${brl(r.discount_cents)})`;$('cpBtn').textContent='Remover'}
+  catch(e){applied=null;$('cpMsg').textContent=e.message}
+  finally{$('cpBtn').disabled=false;$('coTot').innerHTML=totHtml()}
+}
 function orderMsg(o){
   const items=(o.items||[]).map(l=>`• ${l.qty}x ${l.sku||l.name}${!['U','Único'].includes(l.size)?` (${sizeName(l.size)})`:''} · ${brl(l.qty*l.price_cents)}`);
   const pickup=(o.pickup||'').trim().replace(/\s*\n\s*/g,' – ')||'no local da loja';
   return [`Olá! Acabei de fazer um pedido na ${store.cfg.name}.`,'',`*Pedido:* ${o.code}`,o.customer?`*Nome:* ${o.customer}`:'','',
     '*Itens:*',...items,'',
+    ...(o.discount_cents?[`*Subtotal:* ${brl(o.subtotal_cents)}`,`*Cupom:* ${o.coupon} (− ${brl(o.discount_cents)})`]:[]),
     `*Total:* ${brl(o.total_cents)}`,`*Pagamento:* ${o.pay==='Fiado'?'Fiado':'PIX'}`,`*Retirada:* ${pickup}`].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
 }
 const count=()=>cart.reduce((a,i)=>a+i.qty,0);
@@ -395,7 +411,7 @@ function renderCart(){
   }
   if(!logged()){b.innerHTML=`<p>Entre na sua conta para comprar.</p><a class="btn" href="${loginLink()}">Entrar</a>`;return}
   if(!cart.length){b.innerHTML='<p>Seu carrinho está vazio.</p><button class="ghost" id="keepShop">Ver as bolsas</button>';return}
-  const t=`<div class="tot"><div class="big"><span>Total</span><span>${brl(sub())}</span></div></div>`;
+  const t=`<div class="tot" id="coTot">${totHtml()}</div>`;
   if(stage==='cart'){
     b.innerHTML=cart.map((i,ix)=>{const p=prod(i.id);return `<div class="line"><div class="th">${cover(p,'ph',varImg(p,i.size))}</div><div><b>${esc(p.name)}</b><div class="small">${p.stock.length>1?esc(sizeName(i.size))+' · ':''}${brl(p.price_cents)}</div></div>
     <div class="qty"><button data-dec="${ix}" aria-label="Menos">−</button><span>${i.qty}</span><button data-inc="${ix}" aria-label="Mais">+</button></div></div>`}).join('')+t+`<button id="toCheckout" ${isOpen()?'':'disabled'}>Finalizar pedido</button>`;
@@ -405,6 +421,7 @@ function renderCart(){
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
    ${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
    <p class="small">Somente retirada: não fazemos envio. Avisamos pelo WhatsApp quando o pedido estiver pronto.</p>
+   <div><label for="cpIn">Cupom de desconto</label><div class="bar cp"><input id="cpIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Digite o cupom" value="${esc(applied?.code||'')}"><button type="button" class="ghost" id="cpBtn">${applied?'Remover':'Aplicar'}</button></div><div class="small" id="cpMsg" aria-live="polite">${applied?`Cupom ${esc(applied.code)} aplicado: ${esc(applied.label)}`:''}</div></div>
    <div><div class="lbl">Pagamento</div><div class="radio"><label><input type="radio" name="pay" value="PIX" checked> PIX</label>${store.me?.fiado?'<label><input type="radio" name="pay" value="Fiado"> Fiado</label>':''}</div>
    ${store.me?.fiado?'<p class="small">No fiado, você paga depois, direto com a loja.</p>':''}</div>
    <div class="err" id="formErr" role="alert"></div>
@@ -415,10 +432,11 @@ async function placeOrder(e){
   e.preventDefault();if(sending)return;
   sending=true;$('submitBtn').disabled=true;$('submitBtn').textContent='Enviando…';$('formErr').textContent='';
   try{
-    lastOrder=await api('/api/orders',{method:'POST',body:{pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
+    lastOrder=await api('/api/orders',{method:'POST',body:{coupon:applied?.code||'',pay:document.querySelector('input[name=pay]:checked').value,items:cart.map(i=>({id:i.id,size:i.size,qty:i.qty}))}});
     lastOrder.customer=store.me?.name||'';
-    cart=[];saveCart();stage='done';renderCart();load();
+    cart=[];applied=null;saveCart();stage='done';renderCart();load();
   }catch(err){
+    if(/cupom/i.test(err.message)){applied=null;$('cpBtn').textContent='Aplicar';$('cpMsg').textContent='';$('coTot').innerHTML=totHtml()}
     $('formErr').textContent=err.message;$('submitBtn').disabled=false;$('submitBtn').textContent='Confirmar pedido';
     if(err.status===409)load();if(err.status===401){await load();renderCart()}
   }finally{sending=false}
@@ -434,6 +452,7 @@ document.addEventListener('click',e=>{
     const p=prod(+t.dataset.p);pick[p.id]=t.dataset.size;renderProduct(false);
     const img=varImg(p,t.dataset.size),i=img?media(p).indexOf(img):-1;if(i>=0)goImg(i); // mostra a foto da variação
     return}
+  if(t.dataset.inc||t.dataset.dec||t.dataset.add)applied=null; // o carrinho mudou: confira o cupom de novo
   if(t.dataset.add){const p=prod(+t.dataset.add);const s=pick[p.id];if(!s){toast('Escolha a variação');return}
     const have=cart.find(i=>i.id===p.id&&i.size===s),inCart=have?.qty||0,room=stockOf(p,s)-inCart;
     if(room<=0){toast('Você já tem no carrinho tudo o que há dessa variação');return}
@@ -448,6 +467,7 @@ document.addEventListener('click',e=>{
     case 'keepShop':stage='cart';openCart(false);break;
     case 'toCheckout':stage='form';renderCart();break;
     case 'backCart':stage='cart';renderCart();break;
+    case 'cpBtn':if(applied){applied=null;$('cpIn').value='';$('cpMsg').textContent='';t.textContent='Aplicar';$('coTot').innerHTML=totHtml()}else applyCoupon();break;
   }
 });
 document.addEventListener('scroll',e=>{
@@ -465,6 +485,7 @@ document.addEventListener('keydown',e=>{
 $('shade').addEventListener('click',()=>openCart(false));
 $('heroCta').addEventListener('click',()=>$('shop').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}));
 document.addEventListener('submit',e=>{if(e.target.id==='checkout')placeOrder(e)});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='cpIn'){e.preventDefault();applyCoupon()}});
 $('q').addEventListener('input',()=>store&&renderShop());
 $('sort').addEventListener('change',()=>store&&renderShop());
 

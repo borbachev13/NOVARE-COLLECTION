@@ -33,6 +33,7 @@
       <button id="tProd">Produtos</button>
       <button id="tCat">Categorias</button>
       <button id="tCli">Clientes</button>
+      <button id="tCup">Cupons</button>
       <button id="tCfg">Configurações</button>
     </div>
 
@@ -50,6 +51,24 @@
       <div class="bar" style="justify-content:space-between"><p class="note" style="margin:0;flex:1 1 280px">Para tirar uma bolsa da loja sem apagar, clique em “Editar” e desmarque “Mostrar na loja”. “Excluir” apaga de vez; os pedidos antigos continuam aqui.</p><a class="btn" href="/painel/produto">Adicionar produto</a></div>
       <p class="note"><b>Arraste</b> as bolsas para mudar a ordem da vitrine (no celular, segure a bolsa e arraste; no teclado, selecione a linha e use as setas). A ordem salva sozinha.</p>
       <div id="prods"></div>
+    </div>
+
+    <div id="pCup" hidden>
+      <form id="cupForm" class="card2" style="margin-bottom:20px">
+        <h2 id="cupTitle">Novo cupom</h2>
+        <div class="cfg">
+          <label>Código *<input id="kCode" maxlength="20" placeholder="Ex.: NATAL10" autocapitalize="characters" spellcheck="false"></label>
+          <label>Tipo<select id="kKind"><option value="percent">Porcentagem (%)</option><option value="fixed">Valor fixo (R$)</option></select></label>
+          <label id="kValLbl">Desconto (%) *<input id="kVal" inputmode="decimal" placeholder="10"></label>
+          <label>Pedido mínimo (R$)<input id="kMin" inputmode="decimal" placeholder="Sem mínimo"></label>
+          <label>Limite de usos<input id="kMax" type="number" min="0" inputmode="numeric" placeholder="Sem limite"></label>
+          <label>Válido até<input id="kExp" type="date"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="kOnce"> Cada cliente só pode usar uma vez</label>
+        <div class="bar"><button type="submit" id="kSave">Criar cupom</button><button type="button" class="ghost" id="kCancel" hidden>Cancelar edição</button></div>
+        <p class="note">O cliente digita o código no checkout. Pedidos cancelados não contam como uso. O desconto sai do lucro.</p>
+      </form>
+      <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Cupom</th><th>Desconto</th><th>Regras</th><th>Usos</th><th>Total descontado</th><th>Situação</th><th></th></tr></thead><tbody id="cups"></tbody></table></div>
     </div>
 
     <div id="pCli" hidden>
@@ -108,7 +127,7 @@ function render(){
   // Valores pelo que foi pago de fato (pagamentos parciais entram na proporção).
   const sumBy=(a,f)=>a.reduce((x,o)=>x+f(o),0);
   const paidCents=sumBy(valid,o=>o.paid_cents);
-  const profitOf=o=>o.items.reduce((b,i)=>b+i.qty*(i.price_cents-(i.cost_cents||0)),0)*(o.total_cents?o.paid_cents/o.total_cents:0);
+  const profitOf=o=>(o.items.reduce((b,i)=>b+i.qty*(i.price_cents-(i.cost_cents||0)),0)-(o.discount_cents||0))*(o.total_cents?o.paid_cents/o.total_cents:0); // o cupom sai do lucro
   const profit=Math.round(sumBy(valid,profitOf));
   const act=S.products.filter(p=>p.active),inf=act.some(unlimited);
   const stockN=act.reduce((a,p)=>a+p.stock.reduce((b,s)=>b+(s.unlimited?0:s.qty),0),0);
@@ -117,7 +136,7 @@ function render(){
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
-  renderOrders();renderProds();renderCats();renderClis();renderCfg();
+  renderOrders();renderProds();renderCats();renderClis();renderCfg();loadCups();
 }
 
 function renderOrders(){
@@ -167,7 +186,7 @@ function renderCats(){
     :'<p>Nenhuma categoria ainda. Crie a primeira acima.</p>';
 }
 function renderCfg(){const c=S.cfg;$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cfg:'#configuracoes'};
+const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
 
@@ -209,7 +228,7 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(/^t(Ped|Prod|Cat|Cli|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(/^t(Ped|Prod|Cat|Cli|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
   if(t.dataset.delorder){
     const o=S.orders.find(x=>x.code===t.dataset.delorder);
     if(!confirm(`Excluir o pedido ${num(o.code)} de ${o.name} (${brl(o.total_cents)}) de vez?${o.status!=='Cancelado'?' As bolsas voltam para o estoque.':''} Não dá para desfazer.`))return;
@@ -248,6 +267,53 @@ document.addEventListener('click',async e=>{
   const o=S.orders.find(x=>x.code===a.dataset.ready);if(!o||o.status==='Pronto para retirada')return;
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:o.code,status:'Pronto para retirada'}});toast(`Pedido ${num(o.code)}: pronto para retirada`);load()}
   catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+});
+/* ---------- cupons ---------- */
+let CUPS=[],editing='';
+async function loadCups(){try{CUPS=await api('/api/admin/coupons');renderCups()}catch(e){if(e.status===401)showLogin(true)}}
+const dateBR=iso=>iso?new Date(iso).toLocaleDateString('pt-BR'):'';
+function renderCups(){
+  const now=new Date();
+  $('cups').innerHTML=CUPS.length?CUPS.map(k=>{
+    const expired=k.expires&&new Date(k.expires)<now,full=k.max_uses&&k.uses>=k.max_uses;
+    const sit=!k.active?'Pausado':expired?'Expirado':full?'Esgotado':'Ativo';
+    const rules=[k.min_cents?`mínimo ${brl(k.min_cents)}`:'',k.max_uses?`até ${k.max_uses} ${k.max_uses===1?'uso':'usos'}`:'',k.once?'1 por cliente':'',k.expires?`até ${dateBR(k.expires)}`:''].filter(Boolean).join(' · ')||'sem regras';
+    return `<tr><td><b>${esc(k.code)}</b></td><td>${k.kind==='percent'?k.value+'%':brl(k.value)}</td><td class="small">${esc(rules)}</td><td>${k.uses}${k.max_uses?' / '+k.max_uses:''}</td><td>${brl(k.discounted_cents)}</td>
+      <td><span class="pill ${sit==='Ativo'?'':'bad'}">${sit}</span></td>
+      <td class="acts2"><button class="ghost mini" data-kedit="${esc(k.code)}">Editar</button><button class="ghost mini" data-ktog="${esc(k.code)}">${k.active?'Pausar':'Ativar'}</button><button class="ghost danger mini" data-kdel="${esc(k.code)}">Excluir</button></td></tr>`}).join('')
+    :'<tr><td colspan="7">Nenhum cupom ainda. Crie o primeiro acima.</td></tr>';
+}
+function cupBody(k){return {code:k.code,kind:k.kind,value:k.value,min_cents:k.min_cents,max_uses:k.max_uses,once:k.once,expires:k.expires,active:k.active,edit:true}}
+function fillCup(k){
+  editing=k?k.code:'';$('cupTitle').textContent=k?`Editar cupom ${k.code}`:'Novo cupom';$('kSave').textContent=k?'Salvar cupom':'Criar cupom';$('kCancel').hidden=!k;
+  $('kCode').value=k?.code||'';$('kCode').disabled=!!k;$('kKind').value=k?.kind||'percent';
+  $('kVal').value=k?(k.kind==='percent'?k.value:(k.value/100).toFixed(2).replace('.',',')):'';
+  $('kMin').value=k?.min_cents?(k.min_cents/100).toFixed(2).replace('.',','):'';$('kMax').value=k?.max_uses||'';$('kOnce').checked=!!k?.once;
+  $('kExp').value=k?.expires?(d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`)(new Date(k.expires)):'';
+  kindLbl();
+}
+function kindLbl(){const p=$('kKind').value==='percent';$('kValLbl').firstChild.textContent=p?'Desconto (%) *':'Desconto (R$) *';$('kVal').placeholder=p?'10':'20,00'}
+$('kKind').addEventListener('change',kindLbl);
+$('kCancel').addEventListener('click',()=>fillCup(null));
+$('cupForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const kind=$('kKind').value,exp=$('kExp').value;
+  const body={code:editing||$('kCode').value,kind,value:kind==='percent'?Math.round(parseFloat(String($('kVal').value).replace(',','.'))||0):toCents($('kVal').value),
+    min_cents:toCents($('kMin').value),max_uses:+$('kMax').value||0,once:$('kOnce').checked,
+    expires:exp?new Date(exp+'T23:59:59').toISOString():'',active:editing?CUPS.find(k=>k.code===editing)?.active:true,edit:!!editing};
+  try{await api('/api/admin/coupons',{method:'PUT',body});toast(editing?'Cupom salvo':`Cupom ${body.code.toUpperCase()} criado`);fillCup(null);loadCups()}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const k=CUPS.find(x=>x.code===(b.dataset.kedit||b.dataset.ktog||b.dataset.kdel));if(!k)return;
+  try{
+    if(b.dataset.kedit){fillCup(k);$('cupForm').scrollIntoView({block:'start'});return}
+    if(b.dataset.ktog){await api('/api/admin/coupons',{method:'PUT',body:{...cupBody(k),active:!k.active}});toast(`${k.code} ${k.active?'pausado':'ativado'}`)}
+    if(b.dataset.kdel){if(!confirm(k.uses?`O cupom ${k.code} já foi usado, então ele será só desativado (os pedidos continuam mostrando o cupom). Continuar?`:`Excluir o cupom ${k.code}?`))return;
+      const r=await api('/api/admin/coupons',{method:'DELETE',body:{code:k.code}});toast(r.deactivated?`${k.code} desativado`:`${k.code} excluído`)}
+    loadCups();
+  }catch(err){if(err.status===401)showLogin(true);toast(err.message)}
 });
 $('q').addEventListener('input',()=>S&&renderOrders());
 $('qc').addEventListener('input',()=>S&&renderClis());
