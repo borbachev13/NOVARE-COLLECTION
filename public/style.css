@@ -585,12 +585,33 @@ tr.clirow td.go{color:var(--gold2);font-weight:600;white-space:nowrap;text-align
 .pixqr svg{flex:none;width:196px;height:196px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:6px}
 .pixqr .small{flex:1 1 180px;max-width:260px}
 @media(max-width:700px){.pixqr{flex-direction:column;align-items:center;text-align:center}.pixqr .small{flex:none;max-width:none}}
-/* aviso de venda nova no painel */
-.salebox{position:fixed;top:84px;right:20px;z-index:75;width:min(420px,calc(100vw - 24px));background:var(--ivory,#fffdf9);color:var(--cocoa,#2a1d16);border:2px solid var(--gold,#c49a58);border-radius:14px;box-shadow:0 12px 32px rgba(42,29,22,.28);padding:12px 14px;display:grid;gap:8px;animation:sbIn .35s ease}
-.salebox .sbhead{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.salebox .sbhead b{font-family:var(--serif);font-size:22px;color:var(--gold2,#94692c)}
-.salebox .sbitem{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;color:inherit;text-decoration:none}
-.salebox .sbitem:hover{border-color:var(--gold,#c49a58)}
-.salebox .sbitem>span:last-child{text-align:right;white-space:nowrap}
-@keyframes sbIn{from{transform:translateY(-10px);opacity:0}to{transform:none;opacity:1}}
-@media(max-width:600px){.salebox{top:auto;bottom:12px;right:12px;left:12px;width:auto}}
+/* sininho de notificações do painel */
+.nbwrap{position:relative;margin-left:auto}
+header .nbwrap+*{margin-left:0}
+.nbbtn{position:relative;min-height:44px;width:48px;padding:0;display:grid;place-items:center;background:transparent;color:var(--gold3,#dcc193);border:1px solid currentColor;border-radius:2px}
+.nbbtn:hover{color:var(--gold,#c49a58)}
+.nbcount{position:absolute;top:-8px;right:-8px;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#c2412d;color:#fff;font:600 12px/22px var(--sans,sans-serif);text-align:center;box-shadow:0 0 0 2px var(--cocoa,#2a1d16)}
+.nbpanel{position:absolute;right:0;top:calc(100% + 10px);z-index:80;width:min(400px,calc(100vw - 24px));max-height:min(70vh,560px);overflow:auto;background:var(--ivory,#fffdf9);color:var(--cocoa,#2a1d16);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px rgba(42,29,22,.3);text-align:left}
+.nbhead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:inherit}
+.nbhead b{font-family:var(--serif);font-size:22px}
+.nblink{background:none;border:0;min-height:0;padding:4px;color:var(--gold2,#94692c);font-weight:600;font-size:13px;text-decoration:underline;cursor:pointer}
+.nbitem,.nbtoast{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;color:inherit;text-decoration:none;border-bottom:1px solid var(--line)}
+.nbitem:hover{background:rgba(148,105,44,.07)}
+.nbitem.unread{background:rgba(196,154,88,.14)}
+.nbitem.unread .nbtxt b::after{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:#3483fa;margin-left:8px;vertical-align:middle}
+.nbitem img,.nbtoast img,.nbic{flex:none;width:52px;height:52px;border-radius:8px;object-fit:cover;background:var(--line)}
+.nbic{display:grid;place-items:center;font-weight:700;font-size:16px;color:#fff;background:var(--gold2,#94692c)}
+.nbic.nb-venda{background:#1f8a4c}
+.nbtxt{display:grid;gap:2px;min-width:0;font-size:14px;line-height:1.35}
+.nbtxt b{font-size:15px}
+.nbtxt small{font-size:12px;opacity:.7}
+.nbtoasts{position:fixed;top:84px;right:20px;z-index:90;display:grid;gap:10px;width:min(380px,calc(100vw - 24px))}
+.nbtoast{position:relative;background:#fff;border:0;border-left:5px solid #1f8a4c;border-radius:10px;box-shadow:0 12px 32px rgba(42,29,22,.3);padding-right:36px;animation:nbIn .35s ease}
+.nbtoast .nbtxt b{font-size:17px;color:#1f8a4c}
+.nbtoast .nbtxt small{color:#3483fa;opacity:1;font-weight:600}
+.nbtoast.out{opacity:0;transform:translateX(30px);transition:.35s}
+.nbx{position:absolute;top:6px;right:6px;min-height:0;width:28px;height:28px;padding:0;border:0;background:none;font-size:20px;line-height:1;color:#777;cursor:pointer}
+@keyframes nbIn{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}
+@media(max-width:600px){.nbtoasts{top:auto;bottom:12px;right:12px;left:12px;width:auto}.nbpanel{position:fixed;left:12px;right:12px;top:76px;width:auto}}
+.nbtoast:not(.nbt-venda){border-left-color:var(--gold,#c49a58)}
+.nbtoast:not(.nbt-venda) .nbtxt b{color:var(--gold2,#94692c)}

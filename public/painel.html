@@ -17,7 +17,6 @@
 <header>
   <a class="logo" href="/painel" id="logo">PAINEL</a>
   <a class="btn ghost" href="/" style="color:inherit;border-color:currentColor">Ver loja</a>
-  <button class="ghost" id="notifyBtn" style="color:inherit;border-color:currentColor" hidden>Ativar notificações</button>
   <button class="ghost" id="logout" style="color:inherit;border-color:currentColor" hidden>Sair</button>
 </header>
 
@@ -154,38 +153,11 @@ let S=null,tab='Ped';
 const pad=n=>String(n).padStart(2,'0');
 const toLocalInput=iso=>{if(!iso)return'';const d=new Date(iso);return isNaN(d)?'':`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
 
-function showLogin(v){$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
-/* ---------- aviso de venda nova: consulta a cada 20 s ---------- */
-let seenAt=0,unread=0;const baseTitle=document.title;
-function chime(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;const c=chime.c||(chime.c=new A());if(c.state==='suspended')c.resume();
-  [[880,0],[1175,.16],[1568,.32]].forEach(([f,t])=>{const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,c.currentTime+t);
-    g.gain.linearRampToValueAtTime(.25,c.currentTime+t+.02);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+t+.45);o.connect(g).connect(c.destination);o.start(c.currentTime+t);o.stop(c.currentTime+t+.5)})}catch{}}
-document.addEventListener('pointerdown',()=>{try{const A=window.AudioContext||window.webkitAudioContext;if(A&&!chime.c)chime.c=new A();chime.c?.resume()}catch{}},{once:true});
-function showSale(list){
-  let box=$('saleBox');if(!box){box=document.createElement('div');box.id='saleBox';box.className='salebox';box.setAttribute('role','status');document.body.appendChild(box)}
-  box.innerHTML=`<div class="sbhead"><b>${list.length>1?`${list.length} vendas novas`:'Venda nova!'}</b><button type="button" class="ghost mini" id="sbClose" aria-label="Fechar">Fechar</button></div>`+
-    list.slice(-4).reverse().map(o=>`<a class="sbitem" href="/painel/pedido?code=${encodeURIComponent(o.code)}"><span><b>${esc(num(o.code))}</b> · ${esc(o.name)}<span class="small"> · ${esc(o.items)}</span></span><span><b>${brl(o.total_cents)}</b><span class="small"> ${esc(o.pay)}${o.delivery==='etiqueta'?' · etiqueta':''}</span></span></a>`).join('');
-  $('sbClose').onclick=()=>{box.remove();pending=[];unread=0;document.title=baseTitle};
-}
-let pending=[];
-async function checkSales(){
-  if(!seenAt||$('app').hidden)return;
-  try{const r=await api('/api/admin/novas?since='+seenAt);if(!r.orders.length)return;
-    seenAt=Math.max(seenAt,...r.orders.map(o=>o.created_at));pending=pending.concat(r.orders);unread+=r.orders.length;
-    document.title=`(${unread}) Venda nova · ${baseTitle}`;showSale(pending);chime();
-    if('Notification' in window&&Notification.permission==='granted')for(const o of r.orders){
-      const n=new Notification(`Venda nova · ${num(o.code)}`,{body:`${o.name} · ${brl(o.total_cents)} · ${o.pay}\n${o.items}`,icon:'/apple-touch-icon.png',tag:'venda-'+o.code});
-      n.onclick=()=>{window.focus();location.href='/painel/pedido?code='+encodeURIComponent(o.code)}}
-    const busy=document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);if(!busy)load()}
-  catch(e){if(e.status===401)showLogin(true)}
-}
-setInterval(checkSales,20000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkSales();if(unread&&!$('saleBox')){unread=0;document.title=baseTitle}}});
-window.addEventListener('focus',()=>{if(!$('saleBox')){unread=0;document.title=baseTitle}});
-function notifyBtn(){const b=$('notifyBtn');b.hidden=!('Notification' in window)||Notification.permission!=='default'||$('app').hidden}
-$('notifyBtn').addEventListener('click',async()=>{try{const p=await Notification.requestPermission();toast(p==='granted'?'Notificações ativadas':'Notificações bloqueadas no navegador')}catch{};notifyBtn()});
+function showLogin(v){if(v&&NB.on){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
+// Sininho: quando chega venda nova, atualiza a lista (se você não estiver digitando).
+document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda'||n.kind==='cadastro')&&!(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)))load()});
 async function load(){
-  try{S=await api('/api/admin');if(!seenAt)seenAt=S.now||Date.now();showLogin(false);render();notifyBtn()}
+  try{S=await api('/api/admin');showLogin(false);render();adminBell()}
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
 }
 

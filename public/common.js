@@ -125,3 +125,60 @@ function makeSortable(box,itemSel,onDrop,{axis='xy'}={}){
   };
   window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);
 }
+
+/* ---------- Sininho de notificações do painel (estilo "Você vendeu!") ----------
+   Aparece no topo de todas as páginas do painel. Confere a cada 20 s; venda nova mostra um aviso
+   no canto com a foto da bolsa, toca um som e soma no contador. Clicar abre o pedido. */
+const BELL_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z"/></svg>';
+const agoBR=t=>{const s=(Date.now()-t)/1e3;if(s<60)return 'agora';if(s<3600)return `há ${Math.floor(s/60)} min`;if(s<86400)return `há ${Math.floor(s/3600)} h`;
+  const d=Math.floor(s/86400);return d===1?'ontem':d<7?`há ${d} dias`:new Date(t).toLocaleDateString('pt-BR')};
+function bellChime(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;const c=bellChime.c||(bellChime.c=new A());if(c.state==='suspended')c.resume();
+  [[988,0],[1319,.14]].forEach(([f,t])=>{const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,c.currentTime+t);
+    g.gain.linearRampToValueAtTime(.22,c.currentTime+t+.02);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+t+.5);o.connect(g).connect(c.destination);o.start(c.currentTime+t);o.stop(c.currentTime+t+.55)})}catch{}}
+const NB={on:false,last:0,unread:0,items:[]};
+function bellIcon(n){return n.image?`<img src="${esc(thumb(n.image))}" alt="">`:`<span class="nbic nb-${esc(n.kind)}">${n.kind==='venda'?'R$':n.kind==='senha'?'🔑':'＋'}</span>`}
+function bellRender(){
+  const b=document.getElementById('nbBtn');if(!b)return;
+  b.querySelector('.nbcount').textContent=NB.unread>99?'99+':NB.unread;b.querySelector('.nbcount').hidden=!NB.unread;
+  b.setAttribute('aria-label',`Notificações${NB.unread?` (${NB.unread} não lidas)`:''}`);
+  document.title=(NB.unread?`(${NB.unread}) `:'')+document.title.replace(/^\(\d+\+?\) /,'');
+  const p=document.getElementById('nbPanel');if(!p||p.hidden)return;
+  p.innerHTML=`<div class="nbhead"><b>Notificações</b>${NB.unread?'<button type="button" class="nblink" id="nbAll">Marcar todas como lidas</button>':''}</div>`+
+    (NB.items.length?`<div class="nblist">${NB.items.map(n=>`<a class="nbitem${n.read?'':' unread'}" href="${esc(n.link||'#')}" data-nid="${n.id}">${bellIcon(n)}<span class="nbtxt"><b>${esc(n.title)}</b><span>${esc(n.body)}</span><small>${agoBR(n.at)}</small></span></a>`).join('')}</div>`
+      :'<p class="small" style="padding:14px">Nenhuma notificação ainda. Quando alguém comprar no site, aparece aqui.</p>');
+}
+function bellToast(n){
+  let w=document.getElementById('nbToasts');if(!w){w=document.createElement('div');w.id='nbToasts';w.className='nbtoasts';document.body.appendChild(w)}
+  const el=document.createElement('a');el.className='nbtoast nbt-'+n.kind;el.href=n.link||'#';el.dataset.nid=n.id;el.setAttribute('role','status');
+  el.innerHTML=`${bellIcon(n)}<span class="nbtxt"><b>${esc(n.title)}</b><span>${esc(n.body)}</span><small>${n.kind==='venda'?'Ver a venda ›':'Ver ›'}</small></span><button type="button" class="nbx" aria-label="Fechar">×</button>`;
+  w.prepend(el);while(w.children.length>3)w.lastElementChild.remove();
+  setTimeout(()=>{el.classList.add('out');setTimeout(()=>el.remove(),400)},12000);
+}
+async function bellRead(id){try{const r=await api('/api/admin/notifs/read',{method:'POST',body:id?{id}:{all:true}});NB.unread=r.unread;
+  NB.items.forEach(n=>{if(!id||n.id===id)n.read=true});bellRender()}catch{}}
+async function bellPoll(first){
+  try{const r=await api('/api/admin/notifs'+(first?'':`?after=${NB.last}`));
+    if(first){NB.items=r.items}else if(r.items.length){
+      NB.items=r.items.concat(NB.items).slice(0,40);r.items.slice().reverse().forEach(bellToast);bellChime();
+      document.dispatchEvent(new CustomEvent('novare:notif',{detail:r.items}))}
+    NB.last=Math.max(NB.last,r.last);NB.unread=r.unread;bellRender()}
+  catch(e){if(e.status===401){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}}
+}
+function adminBell(){
+  if(NB.on)return;const h=document.querySelector('header');if(!h)return;NB.on=true;
+  const w=document.createElement('div');w.id='nbWrap';w.className='nbwrap';
+  w.innerHTML=`<button type="button" class="nbbtn" id="nbBtn" aria-haspopup="true" aria-expanded="false">${BELL_SVG}<span class="nbcount" hidden></span></button><div class="nbpanel" id="nbPanel" hidden></div>`;
+  const ref=h.querySelector('.btn,button');ref?h.insertBefore(w,ref):h.appendChild(w);
+  const btn=w.querySelector('#nbBtn'),panel=w.querySelector('#nbPanel');
+  btn.addEventListener('click',e=>{e.stopPropagation();panel.hidden=!panel.hidden;if(!panel.hidden)document.getElementById('nbToasts')?.replaceChildren();btn.setAttribute('aria-expanded',!panel.hidden);bellRender()});
+  document.addEventListener('click',e=>{
+    if(e.target.closest('.nbx')){e.preventDefault();e.target.closest('.nbtoast').remove();return}
+    if(e.target.closest('#nbAll')){e.preventDefault();bellRead(0);return}
+    const it=e.target.closest('[data-nid]');if(it){const id=+it.dataset.nid,n=NB.items.find(x=>x.id===id);if(n&&!n.read)fetch('/api/admin/notifs/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id}),keepalive:true}).catch(()=>{});return}
+    if(!panel.hidden&&!e.target.closest('#nbWrap')){panel.hidden=true;btn.setAttribute('aria-expanded','false')}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){panel.hidden=true;btn.focus()}});
+  document.addEventListener('pointerdown',()=>{try{const A=window.AudioContext||window.webkitAudioContext;if(A&&!bellChime.c)bellChime.c=new A();bellChime.c?.resume()}catch{}},{once:true});
+  bellPoll(true);NB.t=setInterval(()=>bellPoll(false),20000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)bellPoll(false)});
+}
+if(location.pathname.startsWith('/painel'))document.addEventListener('DOMContentLoaded',()=>{if(location.pathname!=='/painel')adminBell()});

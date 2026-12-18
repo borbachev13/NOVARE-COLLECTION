@@ -83,6 +83,9 @@ CREATE TABLE IF NOT EXISTS payments(
 CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS notifs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0);
 `);
 // Colunas novas: bancos criados antes delas ganham as colunas sem perder nada.
 {
@@ -406,7 +409,20 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
     .run(code, Date.now(), c.name, c.whatsapp, noEmail(c) ? '' : c.email, '', etq ? 'Envio com etiqueta do cliente' : PICKUP, pay, ship, total, status, c.id, origin, cp ? cp.code : '', discount, etq ? 'etiqueta' : 'retirada', etq ? String(labelId) : '');
   if (etq) db.prepare('UPDATE labels SET order_code=? WHERE id=?').run(code, String(labelId));
   for (const l of lines) db.prepare('INSERT INTO order_items(order_code,product_id,name,size,sku,qty,price_cents,cost_cents) VALUES(?,?,?,?,?,?,?,?)').run(code, l.product_id, l.name, l.size, l.sku, l.qty, l.price_cents, l.cost_cents);
+  if (origin === 'site') { // notificação "Você vendeu!" no painel, com a foto da primeira bolsa
+    const p = db.prepare('SELECT images FROM products WHERE id=?').get(lines[0].product_id), img = p ? parseImgs(p.images)[0] || '' : '';
+    const qty = lines.reduce((a, l) => a + l.qty, 0);
+    notify('venda', code, qty > 1 ? `Você vendeu ${qty} bolsas!` : 'Você vendeu!',
+      `${lines.map(l => `${l.qty}× ${l.name}${['U', 'Único'].includes(l.size) ? '' : ` (${l.size})`}`).join(', ')} · ${brl(total)} · ${pay}${etq ? ' · etiqueta' : ''} · ${c.name}`,
+      img, `/painel/pedido?code=${encodeURIComponent(code)}`);
+  }
   return { code, total, subtotal, discount, ship, coupon: cp ? cp.code : '', lines };
+}
+
+// Notificações do painel (sininho): venda nova no site, cadastro novo, pedido de nova senha.
+function notify(kind, ref, title, body = '', image = '', link = '') {
+  db.prepare('INSERT INTO notifs(at,kind,ref,title,body,image,link) VALUES(?,?,?,?,?,?,?)').run(Date.now(), kind, String(ref), title, body, image, link);
+  db.prepare('DELETE FROM notifs WHERE id <= (SELECT id FROM notifs ORDER BY id DESC LIMIT 1 OFFSET 300)').run(); // guarda as 300 últimas
 }
 
 function readContact(b, emailOptional = false) {
@@ -483,11 +499,13 @@ const routes = {
     if (same && !noEmail(same)) throw new HttpError(409, 'Já existe uma conta com esse WhatsApp. Entre com ele.');
     if (same) { // cliente que a loja cadastrou no painel: a conta passa a ser dele, com histórico e fiado
       db.prepare('UPDATE customers SET name=?,whatsapp=?,email=?,pass=? WHERE id=?').run(c.name, c.whatsapp, c.email, hashPass(pw), same.id);
+      notify('cadastro', same.id, 'Revendedor criou a conta', `${c.name} · ${c.whatsapp} (já estava cadastrado no painel)`, '', `/painel/cliente?id=${same.id}`);
       loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(same.id));
       return { ok: true, joined: true };
     }
     const id = Number(db.prepare('INSERT INTO customers(name,whatsapp,email,pass,created_at) VALUES(?,?,?,?,?)')
       .run(c.name, c.whatsapp, c.email, hashPass(pw), Date.now()).lastInsertRowid);
+    notify('cadastro', id, 'Novo cadastro na loja', `${c.name} · ${c.whatsapp} · ${c.email}`, '', `/painel/cliente?id=${id}`);
     loginCustomer(res, db.prepare('SELECT * FROM customers WHERE id=?').get(id));
     return { ok: true };
   },
@@ -504,7 +522,10 @@ const routes = {
       // Sem e-mail (ou sem o serviço configurado): o pedido aparece no painel para a loja mandar pelo WhatsApp.
       const recent = c.reset_exp && c.reset_exp - 864e5 > Date.now() - 120e3;
       if (MAIL_ON && !noEmail(c)) { if (!recent) sendResetMail(c, siteUrl(req)).catch(e => console.error('E-mail de nova senha:', e.message)); }
-      else db.prepare('UPDATE customers SET reset_at=? WHERE id=?').run(Date.now(), c.id);
+      else {
+        if (!(c.reset_at > Date.now() - 36e5)) notify('senha', c.id, 'Pedido de nova senha', `${c.name} · ${c.whatsapp}. Mande o link de nova senha pelo WhatsApp.`, '', `/painel/cliente?id=${c.id}`);
+        db.prepare('UPDATE customers SET reset_at=? WHERE id=?').run(Date.now(), c.id);
+      }
     }
     const cfg = getCfg();
     return { ok: true, whatsapp: cfg.whatsapp, mail: MAIL_ON }; // mesma resposta exista ou não a conta
@@ -606,12 +627,20 @@ const routes = {
     return { ok: true };
   },
 
-  // Novas vendas feitas no site depois de ?since (ms). Leve: o painel consulta a cada 20 s.
-  'GET /api/admin/novas': (req, res, url) => {
-    const since = Math.max(0, +url.searchParams.get('since') || 0);
-    const os = db.prepare("SELECT code,created_at,name,pay,total_cents,delivery FROM orders WHERE origin='site' AND created_at>? ORDER BY created_at LIMIT 20").all(since);
-    const items = db.prepare('SELECT order_code,qty,name FROM order_items WHERE order_code=?');
-    return { now: Date.now(), orders: os.map(o => ({ ...o, items: items.all(o.code).map(i => `${i.qty}× ${i.name}`).join(', ') })) };
+  // Sininho do painel: últimas notificações (ou só as depois de ?after=<id>) e quantas não foram lidas.
+  'GET /api/admin/notifs': (req, res, url) => {
+    const after = Math.max(0, Math.floor(+url.searchParams.get('after') || 0));
+    const items = after ? db.prepare('SELECT * FROM notifs WHERE id>? ORDER BY id DESC LIMIT 30').all(after)
+      : db.prepare('SELECT * FROM notifs ORDER BY id DESC LIMIT 40').all();
+    return { unread: db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n, last: db.prepare('SELECT COALESCE(MAX(id),0) m FROM notifs').get().m,
+      items: items.map(n => ({ ...n, read: !!n.read })) };
+  },
+  // Marca como lida uma notificação ({id}) ou todas ({all:true}).
+  'POST /api/admin/notifs/read': async req => {
+    const b = await readJson(req);
+    if (b.all) db.prepare('UPDATE notifs SET read=1 WHERE read=0').run();
+    else db.prepare('UPDATE notifs SET read=1 WHERE id=?').run(Math.floor(+b.id) || 0);
+    return { unread: db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n };
   },
 
   'GET /api/admin': () => ({
@@ -667,6 +696,7 @@ const routes = {
       db.prepare('DELETE FROM payments WHERE order_code=?').run(code);
       if (o.label_id) { fs.rmSync(path.join(LABELS, `${o.label_id}.pdf`), { force: true }); db.prepare('DELETE FROM labels WHERE id=?').run(o.label_id); }
       db.prepare('DELETE FROM orders WHERE code=?').run(code);
+      db.prepare("DELETE FROM notifs WHERE kind='venda' AND ref=?").run(code);
       return { ok: true };
     });
   },
