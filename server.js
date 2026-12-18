@@ -606,6 +606,14 @@ const routes = {
     return { ok: true };
   },
 
+  // Novas vendas feitas no site depois de ?since (ms). Leve: o painel consulta a cada 20 s.
+  'GET /api/admin/novas': (req, res, url) => {
+    const since = Math.max(0, +url.searchParams.get('since') || 0);
+    const os = db.prepare("SELECT code,created_at,name,pay,total_cents,delivery FROM orders WHERE origin='site' AND created_at>? ORDER BY created_at LIMIT 20").all(since);
+    const items = db.prepare('SELECT order_code,qty,name FROM order_items WHERE order_code=?');
+    return { now: Date.now(), orders: os.map(o => ({ ...o, items: items.all(o.code).map(i => `${i.qty}× ${i.name}`).join(', ') })) };
+  },
+
   'GET /api/admin': () => ({
     cfg: getCfg(), products: getProducts({ all: true, withPrice: true, withCost: true }), orders: getOrders(), status: STATUS, categories: getCategories(),
     customers: db.prepare(`SELECT c.id,c.name,c.whatsapp,CASE WHEN c.email LIKE '%${NO_EMAIL}' THEN '' ELSE c.email END email,c.created_at,c.fiado,c.free_label,c.cycle,c.reset_at,
@@ -615,7 +623,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, today: brToday(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {
