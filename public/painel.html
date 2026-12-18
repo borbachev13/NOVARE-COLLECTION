@@ -31,9 +31,9 @@
   <section class="band"><div class="wrap">
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="title">Painel da loja</h1><button class="ghost" id="reload">Atualizar</button></div>
     <div id="storageWarn" role="alert" hidden class="warn"><b>Atenção: o site está sem volume no Railway.</b> Tudo o que for salvo aqui (pedidos, produtos, fotos e configurações) será apagado no próximo deploy. No Railway, clique com o botão direito no serviço, escolha “Attach Volume” e crie o volume. Este aviso some quando o volume estiver ligado.</div>
-    <div class="kpis" id="kpis"></div>
     <div class="tabs" role="tablist">
-      <button id="tPed" class="on">Pedidos</button>
+      <button id="tIni" class="on">Início</button>
+      <button id="tPed">Pedidos</button>
       <button id="tProd">Produtos</button>
       <button id="tCat">Categorias</button>
       <button id="tCli">Clientes</button>
@@ -42,7 +42,20 @@
       <button id="tCfg">Configurações</button>
     </div>
 
-    <div id="pPed">
+    <div id="pIni">
+      <div class="hihead"><div><h2 id="hiHello"></h2><p class="small" id="hiDate"></p></div>
+        <div class="bar"><a class="btn" href="/painel/venda">Nova venda</a><a class="btn ghost" href="/painel/produto">Adicionar produto</a><button type="button" class="ghost" data-go="novo-cliente">Novo cliente</button></div></div>
+      <div class="hitoday" id="hiToday"></div>
+      <section class="hicard"><h3>Precisa da sua atenção</h3><div id="hiTodo"></div></section>
+      <div class="hicols">
+        <section class="hicard"><div class="payrow"><h3>Últimas vendas</h3><button type="button" class="nblink" data-go="pedidos">Ver todas</button></div><div id="hiLast"></div></section>
+        <section class="hicard"><div class="payrow"><h3>Mais vendidas</h3><span class="small">últimos 30 dias</span></div><div id="hiTop"></div></section>
+      </div>
+      <h3 class="hisub">Visão geral</h3>
+      <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div id="pPed" hidden>
       <div class="bar" style="justify-content:flex-end;margin-bottom:4px"><a class="btn" href="/painel/venda">Nova venda</a></div>
       <div class="toship" id="toShip" hidden></div>
       <div class="sumbar" id="sumbar"></div>
@@ -192,7 +205,52 @@ function render(){
     .map(([v,l])=>`<div><b>${esc(v)}</b>${l}</div>`).join('');
   if($('fStatus').options.length===1)$('fStatus').innerHTML+=S.status.map(s=>`<option>${esc(s)}</option>`).join('');
   $('title').textContent='Painel · '+S.cfg.name;
-  renderOrders();renderProds();renderCats();renderClis();renderCob();renderCfg();loadCups();
+  renderHome();renderOrders();renderProds();renderCats();renderClis();renderCob();renderCfg();loadCups();
+}
+
+/* ---------- tela de início ---------- */
+function renderHome(){
+  const h=new Date().getHours();
+  $('hiHello').textContent=h<12?'Bom dia!':h<18?'Boa tarde!':'Boa noite!';
+  $('hiDate').textContent=new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'}).replace(/^./,c=>c.toUpperCase());
+  const ok=sales(S.orders),today=ok.filter(o=>inRange(o,range('hoje'))),yest=ok.filter(o=>inRange(o,range('ontem')));
+  const tot=a=>a.reduce((x,o)=>x+o.total_cents,0),bags=a=>a.reduce((x,o)=>x+o.items.reduce((b,i)=>b+i.qty,0),0);
+  const ship=S.orders.filter(o=>o.delivery==='etiqueta'&&!['Enviado','Cancelado'].includes(o.status)),shipDue=ship.filter(o=>o.ship_by<=S.today),shipLate=ship.filter(o=>o.ship_by<S.today);
+  const [ch,cm]=(S.cfg.ship_cutoff||'13:15').split(':').map(Number),left=ch*60+cm-(S.now_min||0),wd=new Date(S.today+'T12:00:00Z').getUTCDay(),work=wd>0&&wd<6;
+  const cut=!work?'hoje não tem postagem':left>0?`corte em ${left>=60?Math.floor(left/60)+'h'+String(left%60).padStart(2,'0'):left+' min'} (${S.cfg.ship_cutoff||'13:15'})`:'corte de hoje já passou';
+  const pixOpen=ok.filter(o=>o.pay!=='Fiado'&&o.due_cents>0),fiadoLate=S.orders.filter(o=>o.fiado?.overdue&&o.due_cents>0);
+  const lateCli=new Set(fiadoLate.map(o=>o.customer_id)).size;
+  const diff=tot(today)-tot(yest);
+  $('hiToday').innerHTML=[
+    ['Vendas hoje',brl(tot(today)),`${plural(today.length)} · ${bags(today)} ${bags(today)===1?'bolsa':'bolsas'}${yest.length||today.length?` · ontem ${brl(tot(yest))}`:''}`,'pedidos',diff>0?'up':''],
+    ['Para postar hoje',shipDue.length,shipLate.length?`<span class="owe">${shipLate.length} atrasado${shipLate.length>1?'s':''}</span> · ${cut}`:cut,'pedidos',shipLate.length?'bad':''],
+    ['PIX aguardando',brl(tot(pixOpen.map(o=>({total_cents:o.due_cents})))),`${pixOpen.length} ${pixOpen.length===1?'pedido':'pedidos'}`,'pedidos',''],
+    ['Fiado vencido',brl(fiadoLate.reduce((a,o)=>a+o.due_cents,0)),lateCli?`${lateCli} revendedor${lateCli>1?'es':''} bloqueado${lateCli>1?'s':''}`:'ninguém atrasado','cobranca',lateCli?'bad':'']
+  ].map(([l,v,s,go,k])=>`<button type="button" class="hitile ${k}" data-go="${go}"><span>${l}</span><b>${v}</b><small>${s}</small></button>`).join('');
+  // tarefas
+  const todo=[],day=864e5,oldPix=pixOpen.filter(o=>Date.now()-o.created_at>day);
+  if(shipLate.length)todo.push(['bad',`${shipLate.length} ${shipLate.length===1?'pedido atrasado':'pedidos atrasados'} para postar`,'Baixe a etiqueta e poste o quanto antes.','pedidos']);
+  const shipToday=shipDue.length-shipLate.length;if(shipToday)todo.push(['',`${shipToday} ${shipToday===1?'pedido':'pedidos'} para postar hoje`,work&&left>0?`Até as ${S.cfg.ship_cutoff||'13:15'}.`:'Na próxima postagem.','pedidos']);
+  const ready=S.orders.filter(o=>o.status==='Pago'&&o.delivery!=='etiqueta');if(ready.length)todo.push(['',`${ready.length} ${ready.length===1?'pedido pago':'pedidos pagos'} para separar`,'Separe e avise que está pronto para retirada.','pedidos']);
+  if(oldPix.length)todo.push(['',`${oldPix.length} PIX aguardando há mais de 1 dia`,`${brl(oldPix.reduce((a,o)=>a+o.due_cents,0))}. Que tal lembrar pelo WhatsApp?`,'pedidos']);
+  if(lateCli)todo.push(['bad',`${lateCli} ${lateCli===1?'revendedor':'revendedores'} com fiado vencido`,`${brl(fiadoLate.reduce((a,o)=>a+o.due_cents,0))} em atraso. Cobre pela aba Cobrança.`,'cobranca']);
+  const resets=S.customers.filter(c=>c.reset_at);if(resets.length)todo.push(['',`${resets.length} ${resets.length===1?'pedido':'pedidos'} de nova senha`,resets.map(c=>c.name.split(' ')[0]).slice(0,3).join(', ')+'. Mande o link pelo WhatsApp.','clientes']);
+  const low=[];S.products.filter(p=>p.active).forEach(p=>p.stock.forEach(s=>{if(!s.unlimited&&s.qty<=2)low.push({p,s})}));
+  if(low.length)todo.push(['',`${low.length} ${low.length===1?'item com estoque baixo':'itens com estoque baixo'}`,low.slice(0,4).map(({p,s})=>`${p.name}${['U','Único'].includes(s.size)?'':' ('+s.size+')'}: ${s.qty}`).join(' · ')+(low.length>4?' …':''),'produtos']);
+  const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade do PIX',!S.cfg.whatsapp&&'WhatsApp da loja'].filter(Boolean);
+  if(miss.length)todo.push(['',`Falta preencher: ${miss.join(', ')}`,'Sem isso o PIX copia e cola e o QR Code não saem certos.','config']);
+  $('hiTodo').innerHTML=todo.length?todo.map(([k,t,d,go])=>`<button type="button" class="hitodo ${k}" data-go="${go}"><span><b>${esc(t)}</b><small>${esc(d)}</small></span><span aria-hidden="true">›</span></button>`).join('')
+    :'<p class="hiok">Tudo em dia! Nada pendente agora.</p>';
+  // últimas vendas
+  const last=S.orders.filter(o=>o.status!=='Cancelado').slice().sort((a,b)=>b.created_at-a.created_at).slice(0,6);
+  $('hiLast').innerHTML=last.length?last.map(o=>`<a class="hirow" href="/painel/pedido?code=${encodeURIComponent(o.code)}"><span><b>${esc(num(o.code))}</b> · ${esc(o.name)}<small>${o.items.map(i=>`${i.qty}× ${esc(i.name)}`).join(', ')} · ${agoBR(o.created_at)}</small></span><span class="r"><b>${brl(o.total_cents)}</b><small>${esc(o.status)}</small></span></a>`).join('')
+    :'<p class="small">Nenhuma venda ainda.</p>';
+  // mais vendidas (30 dias)
+  const since=Date.now()-30*day,cnt={};
+  ok.filter(o=>o.created_at>=since).forEach(o=>o.items.forEach(i=>{const k=i.product_id??i.name;(cnt[k]||(cnt[k]={name:i.name,id:i.product_id,q:0,v:0})).q+=i.qty;cnt[k].v+=i.qty*i.price_cents}));
+  const top=Object.values(cnt).sort((a,b)=>b.q-a.q).slice(0,5),mx=top[0]?.q||1;
+  $('hiTop').innerHTML=top.length?top.map(t=>{const p=S.products.find(x=>x.id===t.id);return `<div class="hitop">${p?cover(p,'hith'):art()}<span><b>${esc(t.name)}</b><span class="hibar"><i style="width:${Math.max(6,t.q/mx*100)}%"></i></span><small>${t.q} ${t.q===1?'vendida':'vendidas'} · ${brl(t.v)}</small></span></div>`}).join('')
+    :'<p class="small">Sem vendas nos últimos 30 dias.</p>';
 }
 
 /* períodos (pelo horário deste aparelho); a semana começa no domingo */
@@ -323,7 +381,7 @@ function renderCob(){
 }
 
 function renderCfg(){const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-const TABS={Ped:'',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
+const TABS={Ini:'',Ped:'#pedidos',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
 
@@ -379,7 +437,8 @@ document.addEventListener('change',async e=>{
 $('clis').addEventListener('click',e=>{const r=e.target.closest('tr[data-href]');if(r&&!e.target.closest('a,button,input,select'))location.href=r.dataset.href});
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(/^t(Ped|Prod|Cat|Cli|Cob|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(/^t(Ini|Ped|Prod|Cat|Cli|Cob|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(t.dataset.go){const g=t.dataset.go;if(g==='novo-cliente'){setTab('Cli');ncReset(true)}else setTab({pedidos:'Ped',clientes:'Cli',cobranca:'Cob',produtos:'Prod',config:'Cfg'}[g]||'Ped');window.scrollTo({top:0});return}
   if(t.dataset.cmail){
     try{await api('/api/admin/customers/charge-mail',{method:'POST',body:{id:+t.dataset.cmail}});toast('Extrato enviado por e-mail')}
     catch(err){if(err.status===401)showLogin(true);toast(err.message)}
@@ -509,8 +568,8 @@ for(const id of['fPay','fOrig','fFrom','fTo'])$(id).addEventListener('change',()
 $('fPer').addEventListener('change',()=>{const c=$('fPer').value==='custom';$('perFrom').hidden=$('perTo').hidden=!c;S&&renderOrders()});
 // clicar num resumo filtra o período (clicar de novo tira o filtro)
 $('sumbar').addEventListener('click',e=>{const b=e.target.closest('[data-per]');if(!b)return;$('fPer').value=$('fPer').value===b.dataset.per?'':b.dataset.per;$('perFrom').hidden=$('perTo').hidden=true;renderOrders()});
-setInterval(()=>{if(S&&tab==='Ped'&&!document.activeElement?.closest('form'))load()},30000);
-const tabFromHash=()=>{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ped')};
+setInterval(()=>{if(S&&(tab==='Ped'||tab==='Ini')&&!document.activeElement?.closest('form'))load()},30000);
+const tabFromHash=()=>{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ini')};
 if(location.hash)tabFromHash();
 window.addEventListener('hashchange',tabFromHash);
 load();
