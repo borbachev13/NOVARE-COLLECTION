@@ -68,6 +68,8 @@ Abre em http://localhost:3000, e o painel fica em http://localhost:3000/painel.
 | `RESEND_API_KEY` | Chave do Resend, para mandar o link de nova senha por e-mail. Sem ela, o pedido vai para o painel e a loja manda pelo WhatsApp | desligado |
 | `MAIL_FROM` | Remetente dos e-mails, ex.: `NOVARE COLLECTION <nao-responda@novarecollection.com.br>` (domínio verificado no Resend) | — |
 | `CANONICAL_HOST` | Domínio próprio, ex.: `www.novarecollection.com.br`. Quem abrir outro endereço (como o do Railway) é levado para ele | desligado |
+| `PAINEL_URL` | Endereço do painel NOVARE (ex.: `https://dashboard-novare-production.up.railway.app`), para o backup automático | desligado |
+| `PAINEL_TOKEN` | Senha longa (20+ caracteres) para o backup; a mesma vai como `SITE_TOKEN` no painel | desligado |
 
 Na primeira vez que roda, o banco vem com 4 produtos de exemplo. Edite ou tire esses
 produtos da loja pelo painel, na aba Produtos.
@@ -88,6 +90,8 @@ cada deploy.** No Railway, anexe um volume ao serviço: o servidor usa o volume 
 e coloque um Nginx ou Caddy na frente para ter HTTPS.
 
 ## Backup
+
+Com `PAINEL_URL` e `PAINEL_TOKEN`, toda noite às 3h (Brasília) o site manda uma cópia do banco para o painel NOVARE, que guarda as últimas 30. Em Configurações do painel do site dá para baixar uma cópia ou enviar na hora.
 
 Todos os dados ficam na pasta de dados: o banco `loja.db` e as fotos e vídeos em `uploads/`. Para fazer backup, basta copiar essa
 pasta, de preferência com o servidor parado ou usando `sqlite3 loja.db ".backup copia.db"`.

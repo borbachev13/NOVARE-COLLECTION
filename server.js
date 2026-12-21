@@ -29,6 +29,11 @@ const RESEND_API_URL = process.env.RESEND_API_URL || 'https://api.resend.com/ema
 const MAIL_FROM = process.env.MAIL_FROM || '';
 const MAIL_ON = !!(RESEND_API_KEY && MAIL_FROM);
 const PUBLIC = path.join(__dirname, 'public');
+// Backup automático: toda noite (3h, Brasília) manda uma cópia do banco para o painel NOVARE (outro serviço do Railway,
+// com outro volume). PAINEL_URL = endereço do painel; PAINEL_TOKEN = a mesma senha longa colocada como SITE_TOKEN no painel.
+const PAINEL_URL = (process.env.PAINEL_URL || '').trim().replace(/\/+$/, '');
+const PAINEL_TOKEN = process.env.PAINEL_TOKEN || '';
+const BACKUP_ON = !!(PAINEL_URL && PAINEL_TOKEN);
 // A loja só trabalha com retirada (não envia).
 // Retirada: ... Pronto para retirada → Retirado. Envio com etiqueta do cliente: ... Pago → Enviado.
 const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Enviado', 'Cancelado'];
@@ -652,7 +657,9 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR },
+    backup: (() => { const c = getCfg(), j = v => { try { return v ? JSON.parse(v) : null; } catch { return null; } }; return { on: BACKUP_ON, ok: j(c.backup_ok), err: j(c.backup_err) }; })(),
+    today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {
@@ -967,6 +974,18 @@ const routes = {
     return { ok: true };
   },
 
+  // Baixa agora uma cópia do banco (pedidos, clientes, fiado, produtos e configurações). As fotos não vão junto.
+  'GET /api/admin/backup': (req, res) => {
+    const gz = dbSnapshot();
+    res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="loja-${brToday()}.db.gz"`, 'Cache-Control': 'no-store' });
+    res.end(gz);
+  },
+  'POST /api/admin/backup/send': async () => {
+    if (!BACKUP_ON) bad('Backup automático desligado: defina PAINEL_URL e PAINEL_TOKEN no Railway.');
+    try { await sendBackup(); } catch (e) { setCfg('backup_err', JSON.stringify({ at: Date.now(), msg: String(e.message).slice(0, 300) })); bad('Não deu: ' + e.message); }
+    return { ok: true };
+  },
+
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
     const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'cupom', 'desconto', 'total', 'pagamento', 'pago', 'falta', 'status']]
@@ -1074,6 +1093,35 @@ async function weeklyCharge() {
     }
     console.log(`Cobrança semanal: ${n} e-mail(s) enviados.`);
   } catch (e) { console.error('Cobrança semanal:', e.message); }
+}
+
+/* ---------- backup ---------- */
+// Cópia consistente do banco (mesmo com a loja funcionando), compactada.
+function dbSnapshot() {
+  const tmp = path.join(DATA_DIR, `backup-${process.pid}-${Date.now()}.db`);
+  try {
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    return zlib.gzipSync(fs.readFileSync(tmp));
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+const setCfg = (k, v) => db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, String(v));
+async function sendBackup() {
+  const gz = dbSnapshot();
+  const r = await fetch(`${PAINEL_URL}/api/site/backup`, { method: 'POST', body: gz,
+    headers: { Authorization: `Bearer ${PAINEL_TOKEN}`, 'Content-Type': 'application/gzip', 'X-Arquivo': `loja-${brToday()}.db.gz` } });
+  if (!r.ok) throw new Error(`painel respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  setCfg('backup_ok', JSON.stringify({ at: Date.now(), bytes: gz.length }));
+  setCfg('backup_err', '');
+}
+// Uma vez por dia, a partir das 3h (Brasília). Se falhar, tenta de novo a cada hora naquele dia.
+let backupTry = 0;
+async function dailyBackup() {
+  if (!BACKUP_ON) return;
+  const p = brParts(Date.now()), today = brToday();
+  if (p.min < 3 * 60 || getCfg().backup_day === today || Date.now() - backupTry < 3600e3) return;
+  backupTry = Date.now();
+  try { await sendBackup(); setCfg('backup_day', today); console.log('Backup enviado ao painel.'); }
+  catch (e) { setCfg('backup_err', JSON.stringify({ at: Date.now(), msg: String(e.message).slice(0, 300) })); console.error('Backup:', e.message); }
 }
 
 async function sendResetMail(c, base) {
@@ -1185,4 +1233,6 @@ http.createServer(async (req, res) => {
   cleanUploads();
   cleanLabels();
   weeklyCharge(); setInterval(weeklyCharge, 60e3);
+  console.log(BACKUP_ON ? `Backup automático: ligado (para ${PAINEL_URL})` : 'Backup automático: desligado (defina PAINEL_URL e PAINEL_TOKEN para ligar)');
+  setInterval(dailyBackup, 5 * 60e3); setTimeout(dailyBackup, 60e3);
 });

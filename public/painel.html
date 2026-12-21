@@ -153,6 +153,11 @@
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
         <div class="bar"><button type="submit">Salvar configurações</button></div>
       </form>
+      <div style="margin-top:28px"><h3 style="margin:0 0 6px">Backup</h3>
+        <p class="note" id="bkStatus"></p>
+        <div class="bar"><a class="btn ghost" href="/api/admin/backup">Baixar backup agora</a> <button type="button" class="ghost" id="bkSend">Enviar backup ao painel agora</button></div>
+        <p class="note">O backup tem pedidos, clientes, fiado, produtos e configurações. As fotos não vão junto (elas continuam no volume do site).</p>
+      </div>
     </div>
   </div></section>
 </main>
@@ -169,6 +174,7 @@ const toLocalInput=iso=>{if(!iso)return'';const d=new Date(iso);return isNaN(d)?
 function showLogin(v){if(v&&NB.on){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
 // Sininho: quando chega venda nova, atualiza a lista (se você não estiver digitando).
 document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda'||n.kind==='cadastro')&&!(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)))load()});
+$('bkSend').onclick=async()=>{try{await api('/api/admin/backup/send',{method:'POST'});toast('Backup enviado ao painel.');load()}catch(e){toast(e.message)}};
 async function load(){
   try{S=await api('/api/admin');showLogin(false);render();adminBell()}
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
@@ -191,6 +197,10 @@ $('ncForm').addEventListener('submit',async e=>{e.preventDefault();const btn=$('
   finally{btn.disabled=false}});
 function render(){
   $('storageWarn').hidden=S.storage?.ok!==false;
+  {const b=S.backup||{},q=t=>new Date(t).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
+   $('bkStatus').innerHTML=!b.on?'Backup automático <b>desligado</b>: no Railway, coloque PAINEL_URL e PAINEL_TOKEN nas Variables do site.'
+     :'Backup automático <b>ligado</b>: toda noite às 3h vai uma cópia para o painel NOVARE (guarda 30 dias).'+(b.ok?` Último: ${q(b.ok.at)} (${(b.ok.bytes/1024).toFixed(0)} KB).`:' Ainda nenhum enviado.')+(b.err&&(!b.ok||b.err.at>b.ok.at)?` <span style="color:#b42318">Último erro (${q(b.err.at)}): ${esc(b.err.msg)}</span>`:'');
+   $('bkSend').hidden=!b.on;}
   const valid=S.orders.filter(o=>o.status!=='Cancelado');
   const sum=a=>a.reduce((x,o)=>x+o.total_cents,0);
   // Valores pelo que foi pago de fato (pagamentos parciais entram na proporção).
