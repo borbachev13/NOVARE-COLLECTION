@@ -10,6 +10,11 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/painel.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NOVARE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#2a1d16">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -45,6 +50,7 @@
     <div id="pIni">
       <div class="hihead"><div><h2 id="hiHello"></h2><p class="small" id="hiDate"></p></div>
         <div class="bar"><a class="btn" href="/painel/venda">Nova venda</a><a class="btn ghost" href="/painel/produto">Adicionar produto</a><button type="button" class="ghost" data-go="novo-cliente">Novo cliente</button></div></div>
+      <div class="hicard pushhint" data-pushbox id="pushIni" hidden></div>
       <div class="hitoday" id="hiToday"></div>
       <section class="hicard"><h3>Precisa da sua atenção</h3><div id="hiTodo"></div></section>
       <div class="hicols">
@@ -153,6 +159,7 @@
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
         <div class="bar"><button type="submit">Salvar configurações</button></div>
       </form>
+      <section class="hicard bkp"><h3>Avisos no celular</h3><div data-pushbox id="pushCfg"></div></section>
       <section class="hicard bkp" id="bkp">
         <h3>Backup</h3>
         <p class="small" style="margin:0">Guarde uma cópia da loja fora do servidor. O backup completo tem tudo: pedidos, clientes, fiado, produtos, cupons, configurações, fotos, vídeos e etiquetas.</p>
@@ -430,7 +437,16 @@ $('bkRestore').addEventListener('click',async()=>{
     for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const p=await fetch('/api/store');if(p.ok){$('bkMsg').innerHTML+=' <b>Pronto, backup restaurado!</b>';toast('Backup restaurado');setTimeout(()=>location.reload(),1200);return}}catch{}}
     $('bkMsg').textContent+=' A loja está demorando para voltar. Atualize a página em instantes.'}
   catch(err){$('bkMsg').textContent='';toast(err.message)}finally{b.disabled=false}});
-function renderCfg(){renderBackup();const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+async function renderPush(){
+  const p=S.push||{};pushBox($('pushCfg'),{key:p.key,devices:p.devices});
+  // No Início, o convite só aparece no celular e enquanto este aparelho não ativou (dá para dispensar).
+  const sub=await pushSub().catch(()=>null),mobile=/Android|iPhone|iPad|iPod/.test(navigator.userAgent)||isIOS();
+  const show=!sub&&mobile&&localStorage.getItem('pushHintOff')!=='1'&&!(pushOK()&&Notification.permission==='denied');
+  $('pushIni').hidden=!show;if(show){await pushBox($('pushIni'),{compact:true,key:p.key});$('pushIni').insertAdjacentHTML('afterbegin','<div class="payrow"><b>Avisos de venda no celular</b><button type="button" class="nblink" id="pushHintOff">Agora não</button></div>')}
+}
+document.addEventListener('novare:push',()=>{if(S)api('/api/admin').then(r=>{S.push=r.push;renderPush()}).catch(()=>renderPush())});
+document.addEventListener('click',e=>{if(e.target.id==='pushHintOff'){localStorage.setItem('pushHintOff','1');$('pushIni').hidden=true}});
+function renderCfg(){renderBackup();renderPush();const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
 const TABS={Ini:'',Ped:'#pedidos',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}

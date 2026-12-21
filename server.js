@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
+const webpush = require('./webpush.js');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = +process.env.PORT || 3000;
@@ -106,6 +107,8 @@ CREATE TABLE IF NOT EXISTS payments(
 CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS push_subs(
+  endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, device TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notifs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0);
@@ -162,6 +165,15 @@ CREATE TABLE IF NOT EXISTS notifs(
 
 const DEFAULT_CFG = { backup_email: '', last_backup_mail: '', backup_mail_status: '', last_snapshot: '', name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
+// Chaves dos avisos no celular (Web Push): criadas uma vez, guardadas no banco.
+const VAPID = (() => {
+  const g = k => db.prepare('SELECT v FROM config WHERE k=?').get(k)?.v;
+  if (g('vapid_pub') && g('vapid_priv')) return { publicKey: g('vapid_pub'), privateKey: g('vapid_priv') };
+  const v = webpush.newVapidKeys();
+  db.prepare('INSERT OR REPLACE INTO config(k,v) VALUES(?,?)').run('vapid_pub', v.publicKey);
+  db.prepare('INSERT OR REPLACE INTO config(k,v) VALUES(?,?)').run('vapid_priv', v.privateKey);
+  return v;
+})();
 // Começo da cobrança semanal: fiado anterior a isto entra só na primeira cobrança depois (ninguém é bloqueado de surpresa).
 db.prepare("UPDATE config SET v=? WHERE k='charge_since' AND v=''").run(String(Date.now()));
 const pixCode = require('./public/pix.js');
@@ -340,7 +352,7 @@ function guardTries(req, key) {
 }
 
 /* ---------- http ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' };
 const gzipOk = req => /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 function send(res, code, body, extra = {}) {
@@ -444,8 +456,30 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
 
 // Notificações do painel (sininho): venda nova no site, cadastro novo, pedido de nova senha.
 function notify(kind, ref, title, body = '', image = '', link = '') {
-  db.prepare('INSERT INTO notifs(at,kind,ref,title,body,image,link) VALUES(?,?,?,?,?,?,?)').run(Date.now(), kind, String(ref), title, body, image, link);
+  const id = Number(db.prepare('INSERT INTO notifs(at,kind,ref,title,body,image,link) VALUES(?,?,?,?,?,?,?)').run(Date.now(), kind, String(ref), title, body, image, link).lastInsertRowid);
+  setImmediate(() => pushNotif(id)); // depois de gravar (se o pedido não for gravado, o aviso não sai)
   db.prepare('DELETE FROM notifs WHERE id <= (SELECT id FROM notifs ORDER BY id DESC LIMIT 1 OFFSET 300)').run(); // guarda as 300 últimas
+}
+
+// Avisos no celular: manda a notificação para todo aparelho onde o painel ativou os avisos, com o número para o ícone.
+const PUSH_SUBJECT = CANONICAL_HOST ? `https://${CANONICAL_HOST}` : /<([^>]+@[^>]+)>/.test(MAIL_FROM) ? `mailto:${/<([^>]+)>/.exec(MAIL_FROM)[1]}` : 'mailto:loja@example.com';
+async function pushTo(subs, payload) {
+  let ok = 0;
+  await Promise.all(subs.map(async s => {
+    try {
+      const st = await webpush.sendPush(s, payload, VAPID, PUSH_SUBJECT);
+      if (st === 404 || st === 410) db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(s.endpoint); // aparelho desativou ou trocou
+      else if (st >= 200 && st < 300) ok++;
+      else console.error('Aviso no celular: serviço respondeu', st);
+    } catch (e) { console.error('Aviso no celular:', e.message); }
+  }));
+  return ok;
+}
+function pushNotif(id) {
+  const n = db.prepare('SELECT * FROM notifs WHERE id=?').get(id); if (!n) return;
+  const subs = db.prepare('SELECT * FROM push_subs').all(); if (!subs.length) return;
+  const unread = db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n;
+  pushTo(subs, { title: n.title, body: n.body, url: n.link || '/painel', tag: `n${n.id}`, badge: unread }).catch(() => {});
 }
 
 function readContact(b, emailOptional = false) {
@@ -658,6 +692,28 @@ const routes = {
     return { unread: db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n, last: db.prepare('SELECT COALESCE(MAX(id),0) m FROM notifs').get().m,
       items: items.map(n => ({ ...n, read: !!n.read })) };
   },
+  // Avisos no celular: chave pública, ativar/desativar neste aparelho e mandar um teste.
+  'POST /api/admin/push/subscribe': async req => {
+    const b = await readJson(req), s = b.subscription || {};
+    const endpoint = String(s.endpoint || ''), p256dh = String(s.keys?.p256dh || ''), auth = String(s.keys?.auth || '');
+    if (!/^https:\/\/[^\s]{10,900}$/.test(endpoint) || !/^[\w-]{80,100}$/.test(p256dh) || !/^[\w-]{16,30}$/.test(auth)) bad('Inscrição de avisos inválida');
+    db.prepare('INSERT INTO push_subs(endpoint,p256dh,auth,device,created_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,device=excluded.device')
+      .run(endpoint, p256dh, auth, str(b.device, 60, false), Date.now());
+    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n };
+  },
+  'POST /api/admin/push/unsubscribe': async req => {
+    db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(String((await readJson(req)).endpoint || ''));
+    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n };
+  },
+  'POST /api/admin/push/test': async req => {
+    const endpoint = String((await readJson(req)).endpoint || '');
+    const subs = db.prepare('SELECT * FROM push_subs' + (endpoint ? ' WHERE endpoint=?' : '')).all(...(endpoint ? [endpoint] : []));
+    if (!subs.length) bad('Nenhum aparelho com avisos ativados');
+    const unread = db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n;
+    const ok = await pushTo(subs, { title: 'Avisos ligados!', body: 'É assim que chega quando alguém comprar no site.', url: '/painel', tag: 'teste', badge: unread || 1 });
+    if (!ok) bad('O aviso não saiu. Desative e ative de novo neste aparelho.');
+    return { ok: true, sent: ok };
+  },
   // Marca como lida uma notificação ({id}) ou todas ({all:true}).
   'POST /api/admin/notifs/read': async req => {
     const b = await readJson(req);
@@ -675,7 +731,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {

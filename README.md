@@ -89,6 +89,19 @@ cada deploy.** No Railway, anexe um volume ao serviço: o servidor usa o volume 
 **Numa VPS sem Docker**: instale o Node 22, rode `npm start` com `pm2` ou `systemd`
 e coloque um Nginx ou Caddy na frente para ter HTTPS.
 
+## App do painel e avisos no celular
+
+O painel pode ser instalado como app (`painel.webmanifest`, ícones `icone-*.png`). Em Configurações > Avisos no celular
+(ou no convite da tela de início, no celular), **Ativar avisos** liga notificações de venda, cadastro e pedido de nova senha,
+com o número de não lidas no ícone do app, como no WhatsApp, mesmo com o app fechado.
+
+- Sem serviço de fora: o servidor manda Web Push direto para o serviço de push do aparelho (Apple, Google ou Mozilla),
+  com a mensagem criptografada (RFC 8291) e assinada com as chaves VAPID da loja, criadas sozinhas e guardadas no banco
+  (`webpush.js`, sem dependências). Aparelhos que desativam somem sozinhos da lista.
+- iPhone: precisa do iOS 16.4 ou mais novo e de instalar pelo Safari (Compartilhar > Adicionar à Tela de Início);
+  depois abrir pelo ícone, entrar com a senha do painel e tocar em Ativar avisos.
+- O número no ícone é o total de notificações não lidas; abrir o painel e ler as notificações atualiza o número.
+
 ## Backup
 
 Tudo fica na pasta de dados: o banco `loja.db`, as fotos e vídeos em `uploads/` e as etiquetas em `etiquetas/`.

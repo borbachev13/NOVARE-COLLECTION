@@ -142,6 +142,7 @@ function bellRender(){
   b.querySelector('.nbcount').textContent=NB.unread>99?'99+':NB.unread;b.querySelector('.nbcount').hidden=!NB.unread;
   b.setAttribute('aria-label',`Notificações${NB.unread?` (${NB.unread} não lidas)`:''}`);
   document.title=(NB.unread?`(${NB.unread}) `:'')+document.title.replace(/^\(\d+\+?\) /,'');
+  appBadge(NB.unread);
   const p=document.getElementById('nbPanel');if(!p||p.hidden)return;
   p.innerHTML=`<div class="nbhead"><b>Notificações</b>${NB.unread?'<button type="button" class="nblink" id="nbAll">Marcar todas como lidas</button>':''}</div>`+
     (NB.items.length?`<div class="nblist">${NB.items.map(n=>`<a class="nbitem${n.read?'':' unread'}" href="${esc(n.link||'#')}" data-nid="${n.id}">${bellIcon(n)}<span class="nbtxt"><b>${esc(n.title)}</b><span>${esc(n.body)}</span><small>${agoBR(n.at)}</small></span></a>`).join('')}</div>`
@@ -178,7 +179,46 @@ function adminBell(){
     if(!panel.hidden&&!e.target.closest('#nbWrap')){panel.hidden=true;btn.setAttribute('aria-expanded','false')}});
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){panel.hidden=true;btn.focus()}});
   document.addEventListener('pointerdown',()=>{try{const A=window.AudioContext||window.webkitAudioContext;if(A&&!bellChime.c)bellChime.c=new A();bellChime.c?.resume()}catch{}},{once:true});
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('/painel-sw.js',{scope:'/painel'}).catch(()=>{});
   bellPoll(true);NB.t=setInterval(()=>bellPoll(false),20000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)bellPoll(false)});
 }
 if(location.pathname.startsWith('/painel'))document.addEventListener('DOMContentLoaded',()=>{if(location.pathname!=='/painel')adminBell()});
+
+/* ---------- App do painel: número no ícone (igual WhatsApp) e avisos no celular ----------
+   Com o painel instalado na tela de início e os avisos ativados, o servidor manda um aviso a cada venda
+   e o ícone mostra quantas notificações não foram lidas, mesmo com o app fechado. */
+function appBadge(n){try{if('setAppBadge' in navigator)(n>0?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{})}catch{}}
+const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const pushOK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const keyBytes=k=>{const s=atob(k.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-k.length%4)%4));return Uint8Array.from(s,c=>c.charCodeAt(0))};
+const deviceName=()=>{const u=navigator.userAgent;return (/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Aparelho')+(/Edg\//.test(u)?' · Edge':/Chrome\//.test(u)&&!/Android/.test(u)?' · Chrome':/Firefox\//.test(u)?' · Firefox':isIOS()?'':'')};
+async function pushSub(){if(!pushOK())return null;const r=await navigator.serviceWorker.getRegistration('/painel');return r?r.pushManager.getSubscription():null}
+// Desenha o quadro "Avisos no celular" num elemento (Configurações e Início). onChange: chamado depois de ativar/desativar.
+async function pushBox(el,{compact=false,key,devices=0}={}){
+  if(!el)return;const sub=await pushSub().catch(()=>null);
+  const act=(label,cls='')=>`<button type="button" class="${cls}" data-push="${label}">${label}</button>`;
+  let html;
+  if(sub)html=`<p class="pushok"><b>Avisos ligados neste aparelho.</b> Cada venda chega como notificação e o ícone do app mostra o número de não lidas.</p><div class="bar">${act('Mandar um teste','ghost')}${compact?'':act('Desligar neste aparelho','ghost danger')}</div>`;
+  else if(pushOK()&&Notification.permission==='denied')html=`<p class="small owe" style="margin:0">Os avisos estão bloqueados neste aparelho. ${isIOS()?'No iPhone: Ajustes › Notificações › NOVARE › Permitir Notificações.':'Libere nas configurações do site, no cadeado ao lado do endereço.'}</p>`;
+  else if(pushOK())html=`<p class="small" style="margin:0">Receba cada venda como notificação, com o número no ícone do app, igual ao WhatsApp, mesmo com o painel fechado.</p><div class="bar">${act('Ativar avisos','')}</div>`;
+  else if(isIOS()&&!isApp())html=`<p class="small" style="margin:0"><b>No iPhone, primeiro instale o painel:</b> abra este endereço no <b>Safari</b>, toque em <b>Compartilhar</b> <span aria-hidden="true">⬆︎</span> › <b>Adicionar à Tela de Início</b> › Adicionar. Depois abra o painel pelo ícone <b>NOVARE</b> e toque em <b>Ativar avisos</b>. (Precisa do iOS 16.4 ou mais novo.)</p>`;
+  else html='<p class="small" style="margin:0">Este navegador não recebe avisos. No celular, use o Chrome (Android) ou instale o painel na tela de início pelo Safari (iPhone).</p>';
+  if(!compact&&devices)html+=`<p class="small" style="margin:6px 0 0">Avisos ligados em ${devices} ${devices===1?'aparelho':'aparelhos'}.</p>`;
+  el.innerHTML=html;el.dataset.key=key||el.dataset.key||'';
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-push]');if(!b)return;const box=b.closest('[data-pushbox]'),what=b.dataset.push;b.disabled=true;
+  try{
+    if(what==='Ativar avisos'){
+      const perm=await Notification.requestPermission();if(perm!=='granted')throw new Error(perm==='denied'?'Avisos bloqueados. Libere nas configurações do aparelho.':'Avisos não autorizados');
+      const reg=await navigator.serviceWorker.register('/painel-sw.js',{scope:'/painel'});await navigator.serviceWorker.ready;
+      const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(box.dataset.key)});
+      await api('/api/admin/push/subscribe',{method:'POST',body:{subscription:sub.toJSON(),device:deviceName()}});
+      toast('Avisos ligados neste aparelho');appBadge(NB.unread);
+    }else if(what==='Mandar um teste'){const sub=await pushSub();await api('/api/admin/push/test',{method:'POST',body:{endpoint:sub?.endpoint||''}});toast('Teste enviado: deve chegar em instantes')}
+    else if(what==='Desligar neste aparelho'){const sub=await pushSub();if(sub){await api('/api/admin/push/unsubscribe',{method:'POST',body:{endpoint:sub.endpoint}});await sub.unsubscribe()}appBadge(0);toast('Avisos desligados neste aparelho')}
+  }catch(err){toast(err.message||'Não foi possível')}
+  finally{b.disabled=false;document.dispatchEvent(new CustomEvent('novare:push'))}
+});
