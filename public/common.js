@@ -196,7 +196,7 @@ const keyBytes=k=>{const s=atob(k.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat
 const deviceName=()=>{const u=navigator.userAgent;return (/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Aparelho')+(/Edg\//.test(u)?' · Edge':/Chrome\//.test(u)&&!/Android/.test(u)?' · Chrome':/Firefox\//.test(u)?' · Firefox':isIOS()?'':'')};
 async function pushSub(){if(!pushOK())return null;const r=await navigator.serviceWorker.getRegistration('/painel');return r?r.pushManager.getSubscription():null}
 // Desenha o quadro "Avisos no celular" num elemento (Configurações e Início). onChange: chamado depois de ativar/desativar.
-async function pushBox(el,{compact=false,key,devices=0}={}){
+async function pushBox(el,{compact=false,key,devices=0,list=[]}={}){
   if(!el)return;const sub=await pushSub().catch(()=>null);
   const act=(label,cls='')=>`<button type="button" class="${cls}" data-push="${label}">${label}</button>`;
   let html;
@@ -205,7 +205,7 @@ async function pushBox(el,{compact=false,key,devices=0}={}){
   else if(pushOK())html=`<p class="small" style="margin:0">Receba cada venda como notificação, com o número no ícone do app, igual ao WhatsApp, mesmo com o painel fechado.</p><div class="bar">${act('Ativar avisos','')}</div>`;
   else if(isIOS()&&!isApp())html=`<p class="small" style="margin:0"><b>No iPhone, primeiro instale o painel:</b> abra este endereço no <b>Safari</b>, toque em <b>Compartilhar</b> <span aria-hidden="true">⬆︎</span> › <b>Adicionar à Tela de Início</b> › Adicionar. Depois abra o painel pelo ícone <b>NOVARE</b> e toque em <b>Ativar avisos</b>. (Precisa do iOS 16.4 ou mais novo.)</p>`;
   else html='<p class="small" style="margin:0">Este navegador não recebe avisos. No celular, use o Chrome (Android) ou instale o painel na tela de início pelo Safari (iPhone).</p>';
-  if(!compact&&devices)html+=`<p class="small" style="margin:6px 0 0">Avisos ligados em ${devices} ${devices===1?'aparelho':'aparelhos'}.</p>`;
+  if(!compact&&list?.length)html+=`<div class="small" style="margin-top:8px"><b>Aparelhos com avisos ligados:</b>${list.map(d=>`<div>${esc(d.device||'Aparelho')} · desde ${new Date(d.created_at).toLocaleDateString('pt-BR')}${d.last_at?` · último envio ${new Date(d.last_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}: ${/^2\d\d/.test(d.last_status)?'<span style="color:#1f6b3d">entregue ao '+(d.host.includes('apple')?'serviço da Apple':d.host.includes('google')?'serviço do Google':'serviço de push')+'</span>':`<span class="owe">recusado (${esc(d.last_status)})</span>`}`:''}</div>`).join('')}</div>`;
   el.innerHTML=html;el.dataset.key=key||el.dataset.key||'';
 }
 document.addEventListener('click',async e=>{

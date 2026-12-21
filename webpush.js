@@ -20,8 +20,14 @@ function privKeyObject(pub65, priv32) {
 }
 
 // Cabeçalho Authorization VAPID (JWT ES256) para o endereço do serviço de push.
+// A Apple pede para não trocar o token mais de uma vez por hora: cada serviço reaproveita o seu por 1 h (vale 12 h).
+const jwtCache = new Map();
 function vapidAuth(endpoint, vapid, subject) {
-  const aud = new URL(endpoint).origin;
+  const aud = new URL(endpoint).origin, ck = `${aud}|${vapid.publicKey}|${subject}`, hit = jwtCache.get(ck);
+  if (hit && Date.now() - hit.at < 3600e3) return hit.v;
+  const v = makeAuth(aud, vapid, subject); jwtCache.set(ck, { at: Date.now(), v }); return v;
+}
+function makeAuth(aud, vapid, subject) {
   const head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
   const body = b64u(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: subject }));
   const pub = fromB64u(vapid.publicKey), key = privKeyObject(pub, fromB64u(vapid.privateKey));
@@ -45,13 +51,16 @@ function encrypt(payload, keys, opts = {}) {
   return Buffer.concat([head, asPublic, ct]);
 }
 
-// Manda uma mensagem. Devolve o status HTTP (201 = entregue; 404/410 = inscrição acabou, pode apagar).
+// Manda uma mensagem. Devolve { status, reason }: 201 = entregue; 404/410 = inscrição acabou (pode apagar);
+// outros = recusado, com o motivo que o serviço deu (a Apple manda {"reason": "..."}).
 async function sendPush(sub, payload, vapid, subject, ttl = 86400) {
   const body = encrypt(JSON.stringify(payload), sub);
   const r = await fetch(sub.endpoint, { method: 'POST', body, signal: AbortSignal.timeout(15000), headers: {
     Authorization: vapidAuth(sub.endpoint, vapid, subject), TTL: String(ttl), Urgency: 'high',
     'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream' } });
-  return r.status;
+  let reason = '';
+  if (!r.ok) { const t = await r.text().catch(() => ''); try { reason = JSON.parse(t).reason || t; } catch { reason = t; } }
+  return { status: r.status, reason: String(reason).slice(0, 200) };
 }
 
 module.exports = { newVapidKeys, vapidAuth, encrypt, sendPush };

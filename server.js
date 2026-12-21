@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS notifs(
   add('orders', 'discount_cents', 'INTEGER NOT NULL DEFAULT 0'); // desconto do cupom (total já descontado)
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   add('customers', 'free_label', 'INTEGER NOT NULL DEFAULT 0'); // cliente que não paga a taxa do envio com etiqueta
+  add('push_subs', 'last_at', 'INTEGER NOT NULL DEFAULT 0');     // último envio para o aparelho
+  add('push_subs', 'last_status', "TEXT NOT NULL DEFAULT ''");   // resposta do serviço de push (ex.: 201, 403 BadJwtToken)
   add('customers', 'cycle', "TEXT NOT NULL DEFAULT 'semanal'"); // fechamento do fiado: semanal ou mensal
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
   add('customers', 'reset_hash', "TEXT NOT NULL DEFAULT ''");  // link de nova senha: só o hash do código fica guardado
@@ -467,11 +469,15 @@ async function pushTo(subs, payload) {
   let ok = 0;
   await Promise.all(subs.map(async s => {
     try {
-      const st = await webpush.sendPush(s, payload, VAPID, PUSH_SUBJECT);
+      const { status: st, reason } = await webpush.sendPush(s, payload, VAPID, PUSH_SUBJECT);
+      db.prepare('UPDATE push_subs SET last_at=?, last_status=? WHERE endpoint=?').run(Date.now(), `${st}${reason ? ' ' + reason : ''}`, s.endpoint);
       if (st === 404 || st === 410) db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(s.endpoint); // aparelho desativou ou trocou
       else if (st >= 200 && st < 300) ok++;
-      else console.error('Aviso no celular: serviço respondeu', st);
-    } catch (e) { console.error('Aviso no celular:', e.message); }
+      else console.error('Aviso no celular: serviço respondeu', st, reason);
+    } catch (e) {
+      db.prepare('UPDATE push_subs SET last_at=?, last_status=? WHERE endpoint=?').run(Date.now(), `erro ${e.message}`.slice(0, 200), s.endpoint);
+      console.error('Aviso no celular:', e.message);
+    }
   }));
   return ok;
 }
@@ -711,7 +717,8 @@ const routes = {
     if (!subs.length) bad('Nenhum aparelho com avisos ativados');
     const unread = db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n;
     const ok = await pushTo(subs, { title: 'Avisos ligados!', body: 'É assim que chega quando alguém comprar no site.', url: '/painel', tag: 'teste', badge: unread || 1 });
-    if (!ok) bad('O aviso não saiu. Desative e ative de novo neste aparelho.');
+    if (!ok) { const st = db.prepare('SELECT last_status FROM push_subs' + (endpoint ? ' WHERE endpoint=?' : '')).get(...(endpoint ? [endpoint] : []))?.last_status;
+      bad(`O aviso não saiu${st ? ` (resposta: ${st})` : ''}. Desligue e ative de novo neste aparelho.`); }
     return { ok: true, sent: ok };
   },
   // Marca como lida uma notificação ({id}) ou todas ({all:true}).
@@ -731,7 +738,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n, list: db.prepare('SELECT device,created_at,last_at,last_status,substr(endpoint,1,40) host FROM push_subs ORDER BY created_at DESC').all() }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {

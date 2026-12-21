@@ -438,7 +438,7 @@ $('bkRestore').addEventListener('click',async()=>{
     $('bkMsg').textContent+=' A loja está demorando para voltar. Atualize a página em instantes.'}
   catch(err){$('bkMsg').textContent='';toast(err.message)}finally{b.disabled=false}});
 async function renderPush(){
-  const p=S.push||{};pushBox($('pushCfg'),{key:p.key,devices:p.devices});
+  const p=S.push||{};pushBox($('pushCfg'),{key:p.key,devices:p.devices,list:p.list});
   // No Início, o convite só aparece no celular e enquanto este aparelho não ativou (dá para dispensar).
   const sub=await pushSub().catch(()=>null),mobile=/Android|iPhone|iPad|iPod/.test(navigator.userAgent)||isIOS();
   const show=!sub&&mobile&&localStorage.getItem('pushHintOff')!=='1'&&!(pushOK()&&Notification.permission==='denied');

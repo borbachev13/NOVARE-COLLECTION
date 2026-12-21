@@ -4,8 +4,9 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
-  const jobs = [self.registration.showNotification(d.title || 'NOVARE', {
-    body: d.body || '', icon: '/icone-192.png', badge: '/icone-selo.png', tag: d.tag, renotify: true, data: { url: d.url || '/painel' } })];
+  const opt = { body: d.body || '', icon: '/icone-192.png', badge: '/icone-selo.png', data: { url: d.url || '/painel' } };
+  if (d.tag) { opt.tag = d.tag; opt.renotify = true; } // renotify sem tag dá erro, e o iPhone corta os avisos de quem não mostra notificação
+  const jobs = [self.registration.showNotification(d.title || 'NOVARE', opt).catch(() => self.registration.showNotification('NOVARE', { body: d.body || '' }))];
   if ('setAppBadge' in self.navigator && typeof d.badge === 'number')
     jobs.push((d.badge > 0 ? self.navigator.setAppBadge(d.badge) : self.navigator.clearAppBadge()).catch(() => {}));
   e.waitUntil(Promise.all(jobs));
