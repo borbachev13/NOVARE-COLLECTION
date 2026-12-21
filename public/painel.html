@@ -153,11 +153,24 @@
         <p class="note">Deixe a abertura em branco para a loja ficar aberta direto.</p>
         <div class="bar"><button type="submit">Salvar configurações</button></div>
       </form>
-      <div style="margin-top:28px"><h3 style="margin:0 0 6px">Backup</h3>
-        <p class="note" id="bkStatus"></p>
-        <div class="bar"><a class="btn ghost" href="/api/admin/backup">Baixar backup agora</a> <button type="button" class="ghost" id="bkSend">Enviar backup ao painel agora</button></div>
-        <p class="note">O backup tem pedidos, clientes, fiado, produtos e configurações. As fotos não vão junto (elas continuam no volume do site).</p>
-      </div>
+      <section class="hicard bkp" id="bkp">
+        <h3>Backup</h3>
+        <p class="small" style="margin:0">Guarde uma cópia da loja fora do servidor. O backup completo tem tudo: pedidos, clientes, fiado, produtos, cupons, configurações, fotos, vídeos e etiquetas.</p>
+        <div class="bar"><a class="btn" href="/api/admin/backup.zip" id="bkZip">Baixar backup completo (.zip)</a><a class="btn ghost" href="/api/admin/backup.db">Só os dados (.db)</a></div>
+        <h4>Backup automático por e-mail</h4>
+        <form class="bar" id="bkMailForm" style="align-items:end"><label style="flex:1 1 260px">Mandar os dados todo dia às 23h para<input id="bkMail" type="email" maxlength="120" placeholder="seu@email.com"></label>
+          <button type="submit">Salvar</button><button type="button" class="ghost" id="bkTest">Mandar um agora</button></form>
+        <div class="small" id="bkMailInfo"></div>
+        <h4>Cópia no painel NOVARE</h4>
+        <p class="small" style="margin:0" id="bkStatus"></p>
+        <div class="bar"><button type="button" class="ghost" id="bkSend">Enviar ao painel NOVARE agora</button></div>
+        <h4>Cópias no servidor</h4>
+        <div class="small" id="bkLocal"></div>
+        <h4>Restaurar backup</h4>
+        <p class="small" style="margin:0">Volta a loja para como estava no backup. Envie o <b>.zip</b> do backup completo, o <b>.db</b> ou o <b>.db.gz</b> dos dados (do e-mail ou do painel NOVARE), como foi baixado, sem descompactar. Os dados atuais são guardados no servidor antes, por segurança. O painel fica fora do ar por alguns segundos.</p>
+        <div class="bar" style="align-items:end"><label style="flex:1 1 260px">Arquivo do backup<input id="bkFile" type="file" accept=".zip,.db,.gz,application/zip,application/gzip"></label><button type="button" class="ghost danger" id="bkRestore">Restaurar</button></div>
+        <div class="small" id="bkMsg" role="status"></div>
+      </section>
     </div>
   </div></section>
 </main>
@@ -390,7 +403,34 @@ function renderCob(){
     :'<tr><td colspan="6">Nenhum fiado em aberto.</td></tr>';
 }
 
-function renderCfg(){const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
+function renderBackup(){
+  const b=S.backup||{},kb=n=>n>1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB';
+  if(document.activeElement!==$('bkMail'))$('bkMail').value=b.email||'';
+  const [st,at,...msg]=(b.mail_status||'').split(' ');
+  $('bkMailInfo').innerHTML=!b.mail_on?'<span class="owe">O envio de e-mail não está ligado no servidor, então o backup por e-mail não sai. Use o botão de baixar.</span>'
+    :!b.email?'Cadastre um e-mail para receber o backup dos dados todo dia (as fotos não vão no e-mail).'
+    :st==='ok'?`Último envio: ${new Date(+at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} · deu certo.`
+    :st==='erro'?`<span class="owe">O último envio falhou (${new Date(+at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}): ${esc(msg.join(' '))}</span>`:'Ainda não foi enviado nenhum. O primeiro sai hoje às 23h.';
+  $('bkLocal').innerHTML=b.local?.length?`O servidor guarda sozinho uma cópia dos dados por dia (as 14 últimas). Servem para voltar a um dia anterior; baixe e use em “Restaurar”.<div class="bklist">${b.local.map(x=>`<a href="/api/admin/backup/copia?f=${encodeURIComponent(x.f)}">${x.f.slice(5,15).split('-').reverse().join('/')} <span>${kb(x.size)}</span></a>`).join('')}</div>`
+    :'A primeira cópia automática sai em instantes.';
+}
+$('bkMailForm').addEventListener('submit',async e=>{e.preventDefault();
+  try{const r=await api('/api/admin/backup/email',{method:'PUT',body:{email:$('bkMail').value}});S.backup=r.backup;renderBackup();toast(r.backup.email?'E-mail do backup salvo':'Backup por e-mail desligado')}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message)}});
+$('bkTest').addEventListener('click',async()=>{const b=$('bkTest');b.disabled=true;
+  try{const r=await api('/api/admin/backup/email-teste',{method:'POST',body:{}});S.backup=r.backup;renderBackup();toast('Backup enviado por e-mail')}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message);load()}finally{b.disabled=false}});
+$('bkRestore').addEventListener('click',async()=>{
+  const f=$('bkFile').files[0];if(!f)return toast('Escolha o arquivo do backup');
+  if(prompt(`Restaurar “${f.name}”? A loja volta a ficar como estava nesse backup; o que entrou depois dele sai (fica guardado no servidor).\n\nPara confirmar, digite RESTAURAR:`)?.trim().toUpperCase()!=='RESTAURAR')return toast('Restauração cancelada');
+  const b=$('bkRestore');b.disabled=true;$('bkMsg').textContent=`Enviando ${f.name}…`;
+  try{const r=await fetch('/api/admin/backup/restaurar',{method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}});const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||'Não foi possível restaurar');
+    $('bkMsg').innerHTML=`<b>Backup conferido:</b> ${j.orders} pedidos, ${j.customers} clientes, ${j.products} produtos${j.uploads?`, ${j.uploads} fotos/vídeos`:''}${j.last_order?` · último pedido em ${new Date(j.last_order).toLocaleDateString('pt-BR')}`:''}. Reiniciando a loja…`;
+    for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const p=await fetch('/api/store');if(p.ok){$('bkMsg').innerHTML+=' <b>Pronto, backup restaurado!</b>';toast('Backup restaurado');setTimeout(()=>location.reload(),1200);return}}catch{}}
+    $('bkMsg').textContent+=' A loja está demorando para voltar. Atualize a página em instantes.'}
+  catch(err){$('bkMsg').textContent='';toast(err.message)}finally{b.disabled=false}});
+function renderCfg(){renderBackup();const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
 const TABS={Ini:'',Ped:'#pedidos',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}

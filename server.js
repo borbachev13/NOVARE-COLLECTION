@@ -52,6 +52,24 @@ if (!ADMIN_PASSWORD) {
 fs.mkdirSync(UPLOADS, { recursive: true });
 fs.mkdirSync(LABELS, { recursive: true });
 
+/* ---------- backup: restauração pendente ----------
+   O painel deixa o backup enviado em .restore/ e reinicia o servidor. Aqui, antes de abrir o banco,
+   o banco atual vai para backups/antes-da-restauracao-<data>/ e o do backup entra no lugar. */
+const BACKUPS = path.join(DATA_DIR, 'backups'), RESTORE = path.join(DATA_DIR, '.restore');
+fs.mkdirSync(BACKUPS, { recursive: true });
+if (fs.existsSync(path.join(RESTORE, 'loja.db'))) {
+  const keep = path.join(BACKUPS, `antes-da-restauracao-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`);
+  fs.mkdirSync(keep, { recursive: true });
+  for (const f of ['loja.db', 'loja.db-wal', 'loja.db-shm']) if (fs.existsSync(path.join(DATA_DIR, f))) fs.renameSync(path.join(DATA_DIR, f), path.join(keep, f));
+  fs.renameSync(path.join(RESTORE, 'loja.db'), path.join(DATA_DIR, 'loja.db'));
+  for (const [sub, dest] of [['uploads', UPLOADS], ['etiquetas', LABELS]]) {
+    const from = path.join(RESTORE, sub);
+    if (fs.existsSync(from)) for (const f of fs.readdirSync(from)) fs.copyFileSync(path.join(from, f), path.join(dest, f));
+  }
+  fs.rmSync(RESTORE, { recursive: true, force: true });
+  console.log(`Backup restaurado. O banco anterior ficou em ${keep}`);
+}
+
 /* ---------- banco ---------- */
 const db = new DatabaseSync(path.join(DATA_DIR, 'loja.db'));
 db.exec(`
@@ -142,7 +160,7 @@ CREATE TABLE IF NOT EXISTS notifs(
   add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
 }
 
-const DEFAULT_CFG = { name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
+const DEFAULT_CFG = { backup_email: '', last_backup_mail: '', backup_mail_status: '', last_snapshot: '', name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
 // Começo da cobrança semanal: fiado anterior a isto entra só na primeira cobrança depois (ninguém é bloqueado de surpresa).
 db.prepare("UPDATE config SET v=? WHERE k='charge_since' AND v=''").run(String(Date.now()));
@@ -657,9 +675,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR },
-    backup: (() => { const c = getCfg(), j = v => { try { return v ? JSON.parse(v) : null; } catch { return null; } }; return { on: BACKUP_ON, ok: j(c.backup_ok), err: j(c.backup_err) }; })(),
-    today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {
@@ -986,6 +1002,70 @@ const routes = {
     return { ok: true };
   },
 
+  // Backup: só os dados (cópia do banco feita na hora, consistente mesmo com a loja funcionando).
+  'GET /api/admin/backup.db': (req, res) => {
+    const tmp = path.join(BACKUPS, `.baixar-${process.pid}-${Date.now()}.db`);
+    try { snapshotTo(tmp); const data = fs.readFileSync(tmp);
+      res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="novare-dados-${brToday()}.db"`, 'Cache-Control': 'no-store', 'Content-Length': data.length });
+      res.end(data);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  },
+  // Backup completo: .zip com o banco, as fotos/vídeos e as etiquetas (enviado aos poucos, sem ocupar memória).
+  'GET /api/admin/backup.zip': async (req, res) => {
+    const tmp = path.join(BACKUPS, `.baixar-${process.pid}-${Date.now()}.db`);
+    try {
+      snapshotTo(tmp);
+      const list = (dir, pre) => fs.readdirSync(dir).filter(f => fs.statSync(path.join(dir, f)).isFile()).map(f => ({ name: `${pre}/${f}`, file: path.join(dir, f) }));
+      const entries = [{ name: 'LEIA-ME.txt', data: Buffer.from(`Backup da loja ${getCfg().name} feito em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.\r\n\r\nPara restaurar: painel > Configurações > Backup > Restaurar backup, e envie este arquivo .zip como está (não precisa descompactar).\r\n\r\nloja.db = pedidos, clientes, produtos, fiado, cupons e configurações.\r\nuploads/ = fotos e vídeos das bolsas.\r\netiquetas/ = PDFs das etiquetas de envio.\r\n`) },
+        { name: 'loja.db', file: tmp }, ...list(UPLOADS, 'uploads'), ...list(LABELS, 'etiquetas')];
+      res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="novare-backup-${brToday()}.zip"`, 'Cache-Control': 'no-store' });
+      await zipTo(res, entries);
+      res.end();
+    } finally { fs.rmSync(tmp, { force: true }); }
+  },
+  // Cópias automáticas guardadas no servidor (uma por dia, as 14 últimas).
+  'GET /api/admin/backup/copia': (req, res, url) => {
+    const f = String(url.searchParams.get('f') || '');
+    if (!/^loja-\d{4}-\d{2}-\d{2}\.db$/.test(f) || !fs.existsSync(path.join(BACKUPS, f))) throw new HttpError(404, 'Cópia não encontrada');
+    const data = fs.readFileSync(path.join(BACKUPS, f));
+    res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="novare-dados-${f.slice(5)}"`, 'Cache-Control': 'no-store', 'Content-Length': data.length });
+    res.end(data);
+  },
+  'PUT /api/admin/backup/email': async req => {
+    const e = str((await readJson(req)).email, 120, false).toLowerCase();
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) bad('E-mail inválido');
+    db.prepare('INSERT INTO config(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run('backup_email', e);
+    return { ok: true, backup: backupInfo() };
+  },
+  'POST /api/admin/backup/email-teste': async () => {
+    if (!MAIL_ON) bad('O envio de e-mail não está configurado no servidor');
+    if (!getCfg().backup_email) bad('Cadastre o e-mail do backup primeiro');
+    await sendBackupMail();
+    return { ok: true, backup: backupInfo() };
+  },
+  // Restaurar: recebe o .zip do backup completo ou o .db; confere e reinicia o servidor para trocar o banco.
+  'POST /api/admin/backup/restaurar': async (req, res) => {
+    const up = path.join(BACKUPS, `.restaurar-${Date.now()}`);
+    try {
+      await bodyToFile(req, up, 3 * 1024 ** 3);
+      const fd = fs.openSync(up, 'r'), head = Buffer.alloc(16); fs.readSync(fd, head, 0, 16, 0); fs.closeSync(fd);
+      fs.rmSync(RESTORE, { recursive: true, force: true }); fs.mkdirSync(RESTORE, { recursive: true });
+      let files = { uploads: 0, etiquetas: 0 };
+      if (head[0] === 0x1f && head[1] === 0x8b) { // .db.gz (e-mail ou painel NOVARE)
+        await new Promise((ok, fail) => fs.createReadStream(up).pipe(zlib.createGunzip()).on('error', () => fail(new HttpError(400, 'Arquivo .gz corrompido')))
+          .pipe(fs.createWriteStream(path.join(RESTORE, 'loja.db'))).on('finish', ok).on('error', fail));
+        const h2 = Buffer.alloc(16), f2 = fs.openSync(path.join(RESTORE, 'loja.db'), 'r'); fs.readSync(f2, h2, 0, 16, 0); fs.closeSync(f2);
+        if (h2.toString('latin1') !== 'SQLite format 3\0') bad('Esse .gz não tem um banco da loja dentro');
+      } else if (head.toString('latin1') === 'SQLite format 3\0') fs.copyFileSync(up, path.join(RESTORE, 'loja.db'));
+      else if (head.readUInt32LE(0) === 0x04034b50) files = unzipBackup(up, RESTORE);
+      else bad('Arquivo não reconhecido. Envie o .zip do backup completo, ou o .db / .db.gz dos dados.');
+      const info = checkBackupDb(path.join(RESTORE, 'loja.db'));
+      res.on('finish', () => setTimeout(() => { console.log('Reiniciando para restaurar o backup…'); process.exit(1); }, 300));
+      return { ok: true, ...info, ...files };
+    } catch (e) { fs.rmSync(RESTORE, { recursive: true, force: true }); throw e; }
+    finally { fs.rmSync(up, { force: true }); }
+  },
+
   'GET /api/admin/orders.csv': (req, res) => {
     const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"';
     const rows = [['codigo', 'data', 'cliente', 'whatsapp', 'email', 'cep', 'endereco', 'itens', 'cupom', 'desconto', 'total', 'pagamento', 'pago', 'falta', 'status']]
@@ -1077,6 +1157,123 @@ async function sendChargeMail(c, st) {
   if (!r.ok) throw new Error(`Resend respondeu ${r.status}`);
   return true;
 }
+/* ---------- backup ---------- */
+// Cópia consistente do banco (VACUUM INTO funciona com a loja recebendo pedidos ao mesmo tempo).
+function snapshotTo(file) { fs.rmSync(file, { force: true }); db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`); }
+function bodyToFile(req, file, limit) {
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(file); let size = 0;
+    req.on('data', c => { size += c.length; if (size > limit) { req.destroy(); out.destroy(); reject(new HttpError(413, 'Arquivo grande demais')); } });
+    req.on('error', reject); out.on('error', reject); out.on('finish', () => size ? resolve(size) : reject(new HttpError(400, 'Envie o arquivo do backup')));
+    req.pipe(out);
+  });
+}
+// .zip sem compressão (fotos e vídeos já são comprimidos), com descritor de dados: dá para mandar enquanto lê.
+async function zipTo(res, entries) {
+  const write = b => new Promise(r => { if (res.write(b)) r(); else res.once('drain', r); });
+  const dos = t => { const d = new Date(t); return [(d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()]; };
+  const central = []; let off = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8'), [tm, dt] = dos(e.file ? fs.statSync(e.file).mtimeMs : Date.now());
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0808, 6); h.writeUInt16LE(0, 8); h.writeUInt16LE(tm, 10); h.writeUInt16LE(dt, 12); h.writeUInt16LE(name.length, 26);
+    await write(h); await write(name);
+    let crc = 0, size = 0;
+    if (e.data) { crc = zlib.crc32(e.data); size = e.data.length; await write(e.data); }
+    else for await (const c of fs.createReadStream(e.file)) { crc = zlib.crc32(c, crc); size += c.length; await write(c); }
+    const dd = Buffer.alloc(16); dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(crc >>> 0, 4); dd.writeUInt32LE(size, 8); dd.writeUInt32LE(size, 12); await write(dd);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0808, 8); c.writeUInt16LE(0, 10); c.writeUInt16LE(tm, 12); c.writeUInt16LE(dt, 14);
+    c.writeUInt32LE(crc >>> 0, 16); c.writeUInt32LE(size, 20); c.writeUInt32LE(size, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    central.push(Buffer.concat([c, name])); off += 30 + name.length + size + 16;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length, 8); end.writeUInt16LE(central.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  await write(cd); await write(end);
+}
+// Lê o .zip do backup (também aceita um zip refeito no computador, com ou sem compressão e com uma pasta por fora).
+function unzipBackup(file, dest) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const len = fs.fstatSync(fd).size, tail = Buffer.alloc(Math.min(len, 65557)); fs.readSync(fd, tail, 0, tail.length, len - tail.length);
+    const eo = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])); if (eo < 0) bad('Arquivo .zip incompleto ou corrompido');
+    const n = tail.readUInt16LE(eo + 10), cdSize = tail.readUInt32LE(eo + 12), cdOff = tail.readUInt32LE(eo + 16);
+    const cd = Buffer.alloc(cdSize); fs.readSync(fd, cd, 0, cdSize, cdOff);
+    const ents = [];
+    for (let p = 0, i = 0; i < n; i++) {
+      if (cd.readUInt32LE(p) !== 0x02014b50) bad('Arquivo .zip corrompido');
+      const method = cd.readUInt16LE(p + 10), crc = cd.readUInt32LE(p + 16), csize = cd.readUInt32LE(p + 20), nl = cd.readUInt16LE(p + 28), xl = cd.readUInt16LE(p + 30), cl = cd.readUInt16LE(p + 32), lo = cd.readUInt32LE(p + 42);
+      ents.push({ name: cd.toString('utf8', p + 46, p + 46 + nl).replace(/\\/g, '/'), method, crc, csize, lo }); p += 46 + nl + xl + cl;
+    }
+    const useful = ents.filter(e => !e.name.startsWith('__MACOSX/') && !e.name.endsWith('/'));
+    const db0 = useful.find(e => e.name === 'loja.db' || /^[^/]+\/loja\.db$/.test(e.name)); if (!db0) bad('Esse .zip não tem o loja.db. Envie o backup completo baixado pelo painel.');
+    const pre = db0.name.slice(0, -'loja.db'.length), count = { uploads: 0, etiquetas: 0 };
+    for (const e of useful) {
+      if (!e.name.startsWith(pre)) continue;
+      const rel = e.name.slice(pre.length), m = /^(?:(uploads|etiquetas)\/)?([\w.-]+)$/.exec(rel);
+      if (!m || (!m[1] && rel !== 'loja.db')) continue; // ignora o LEIA-ME e qualquer outra coisa
+      const lh = Buffer.alloc(30); fs.readSync(fd, lh, 0, 30, e.lo);
+      const raw = Buffer.alloc(e.csize); fs.readSync(fd, raw, 0, e.csize, e.lo + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28));
+      const data = e.method === 0 ? raw : e.method === 8 ? zlib.inflateRawSync(raw) : bad('Compressão do .zip não suportada');
+      if ((zlib.crc32(data) >>> 0) !== (e.crc >>> 0)) bad(`Arquivo corrompido dentro do .zip: ${rel}`);
+      const dir = m[1] ? path.join(dest, m[1]) : dest; fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, m[2]), data); if (m[1]) count[m[1]]++;
+    }
+    return count;
+  } finally { fs.closeSync(fd); }
+}
+// Confere se o arquivo é um banco desta loja e está íntegro; devolve um resumo para mostrar no painel.
+function checkBackupDb(file) {
+  let t;
+  try { t = new DatabaseSync(file, { readOnly: true }); } catch { bad('O arquivo do banco não abre. Ele pode estar corrompido.'); }
+  try {
+    const ok = t.prepare('PRAGMA integrity_check').get(); if (Object.values(ok)[0] !== 'ok') bad('O banco do backup está corrompido');
+    const tabs = t.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name);
+    if (!['orders', 'customers', 'products', 'config'].every(x => tabs.includes(x))) bad('Esse arquivo não é um backup desta loja');
+    const n = q => t.prepare(q).get().n;
+    return { orders: n('SELECT COUNT(*) n FROM orders'), customers: n('SELECT COUNT(*) n FROM customers'), products: n('SELECT COUNT(*) n FROM products'),
+      last_order: t.prepare('SELECT MAX(created_at) m FROM orders').get().m || 0 };
+  } finally { t.close(); }
+}
+function backupInfo() {
+  const c = getCfg(), local = fs.readdirSync(BACKUPS).filter(f => /^loja-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse()
+    .map(f => ({ f, size: fs.statSync(path.join(BACKUPS, f)).size }));
+  const j = v => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
+  return { email: c.backup_email, last_mail: c.last_backup_mail, mail_status: c.backup_mail_status, mail_on: MAIL_ON, local,
+    on: BACKUP_ON, ok: j(c.backup_ok), err: j(c.backup_err) }; // on/ok/err: envio automático ao painel NOVARE
+}
+async function sendBackupMail() {
+  const c = getCfg(), tmp = path.join(BACKUPS, `.email-${Date.now()}.db`);
+  try {
+    snapshotTo(tmp);
+    const gz = zlib.gzipSync(fs.readFileSync(tmp)), today = brToday();
+    if (gz.length > 30 * 1024 * 1024) throw new Error('backup grande demais para e-mail; baixe pelo painel');
+    const info = checkBackupDb(tmp);
+    const r = await fetch(RESEND_API_URL, { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: MAIL_FROM, to: [c.backup_email], subject: `Backup ${c.name} · ${today.split('-').reverse().join('/')}`,
+        text: `Backup automático dos dados da loja (${info.orders} pedidos, ${info.customers} clientes, ${info.products} produtos).\n\nGuarde este e-mail. Para restaurar: baixe o anexo e envie como está (não precisa descompactar) em painel > Configurações > Backup > Restaurar backup.\nAs fotos não vão no e-mail; para ter tudo, use "Baixar backup completo" no painel de vez em quando.`,
+        attachments: [{ filename: `novare-dados-${today}.db.gz`, content: gz.toString('base64') }] }) });
+    if (!r.ok) throw new Error(`Resend respondeu ${r.status}`);
+    db.prepare("INSERT INTO config(k,v) VALUES('backup_mail_status',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(`ok ${Date.now()}`);
+  } catch (e) {
+    db.prepare("INSERT INTO config(k,v) VALUES('backup_mail_status',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(`erro ${Date.now()} ${e.message}`);
+    throw e;
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+// Todo dia: ao virar o dia, uma cópia no servidor (guarda 14); às 23h o e-mail, se houver e-mail cadastrado.
+async function dailyBackup() {
+  try {
+    const p = brParts(Date.now()), today = brToday(), c = getCfg();
+    if (c.last_snapshot !== today) {
+      db.prepare("UPDATE config SET v=? WHERE k='last_snapshot'").run(today);
+      snapshotTo(path.join(BACKUPS, `loja-${today}.db`));
+      const all = fs.readdirSync(BACKUPS).filter(f => /^loja-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+      for (const f of all.slice(0, -14)) fs.rmSync(path.join(BACKUPS, f), { force: true });
+    }
+    if (c.backup_email && MAIL_ON && p.min >= 23 * 60 && c.last_backup_mail !== today) {
+      db.prepare("UPDATE config SET v=? WHERE k='last_backup_mail'").run(today);
+      await sendBackupMail(); console.log('Backup por e-mail enviado.');
+    }
+  } catch (e) { console.error('Backup automático:', e.message); }
+}
 // Toda quarta às 8h (Brasília) manda os extratos. Roda uma vez por dia de cobrança, mesmo se o servidor reiniciar.
 async function weeklyCharge() {
   try {
@@ -1113,9 +1310,9 @@ async function sendBackup() {
   setCfg('backup_ok', JSON.stringify({ at: Date.now(), bytes: gz.length }));
   setCfg('backup_err', '');
 }
-// Uma vez por dia, a partir das 3h (Brasília). Se falhar, tenta de novo a cada hora naquele dia.
+// Envio ao painel NOVARE: uma vez por dia, a partir das 3h (Brasília). Se falhar, tenta de novo a cada hora naquele dia.
 let backupTry = 0;
-async function dailyBackup() {
+async function panelBackup() {
   if (!BACKUP_ON) return;
   const p = brParts(Date.now()), today = brToday();
   if (p.min < 3 * 60 || getCfg().backup_day === today || Date.now() - backupTry < 3600e3) return;
@@ -1234,5 +1431,6 @@ http.createServer(async (req, res) => {
   cleanLabels();
   weeklyCharge(); setInterval(weeklyCharge, 60e3);
   console.log(BACKUP_ON ? `Backup automático: ligado (para ${PAINEL_URL})` : 'Backup automático: desligado (defina PAINEL_URL e PAINEL_TOKEN para ligar)');
-  setInterval(dailyBackup, 5 * 60e3); setTimeout(dailyBackup, 60e3);
+  setInterval(panelBackup, 5 * 60e3); setTimeout(panelBackup, 60e3);
+  dailyBackup(); setInterval(dailyBackup, 60e3);
 });

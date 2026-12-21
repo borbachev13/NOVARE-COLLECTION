@@ -91,10 +91,20 @@ e coloque um Nginx ou Caddy na frente para ter HTTPS.
 
 ## Backup
 
-Com `PAINEL_URL` e `PAINEL_TOKEN`, toda noite às 3h (Brasília) o site manda uma cópia do banco para o painel NOVARE, que guarda as últimas 30. Em Configurações do painel do site dá para baixar uma cópia ou enviar na hora.
+Tudo fica na pasta de dados: o banco `loja.db`, as fotos e vídeos em `uploads/` e as etiquetas em `etiquetas/`.
+No painel, em **Configurações > Backup**:
 
-Todos os dados ficam na pasta de dados: o banco `loja.db` e as fotos e vídeos em `uploads/`. Para fazer backup, basta copiar essa
-pasta, de preferência com o servidor parado ou usando `sqlite3 loja.db ".backup copia.db"`.
+- **Baixar backup completo (.zip)**: banco, fotos, vídeos e etiquetas. **Só os dados (.db)**: só o banco.
+  A cópia do banco é feita na hora com `VACUUM INTO`, consistente mesmo com a loja recebendo pedidos.
+- **Cópias no servidor**: todo dia, ao virar o dia (horário de Brasília), uma cópia do banco em `backups/loja-AAAA-MM-DD.db`;
+  guarda as 14 últimas. Protegem contra erro (apagou algo sem querer), não contra perder o volume.
+- **Painel NOVARE**: com `PAINEL_URL` e `PAINEL_TOKEN`, toda noite às 3h (Brasília) o site manda uma cópia do banco
+  (`.db.gz`) para o painel NOVARE, que guarda as últimas 30. Dá para enviar na hora pelo botão.
+- **Backup por e-mail**: com um e-mail cadastrado (e o Resend ligado), todo dia às 23h chega o banco compactado (`.db.gz`) em anexo.
+- **Restaurar**: envie o `.zip` (como foi baixado, ou refeito no computador), um `.db` ou um `.db.gz`. O servidor confere o arquivo,
+  guarda o banco atual em `backups/antes-da-restauracao-<data>/`, deixa o backup em `.restore/` e encerra com código 1;
+  o Railway (política de reinício "On Failure", a padrão) sobe de novo e, antes de abrir o banco, troca pelo do backup.
+  Se o serviço não voltar sozinho, clique em Restart no Railway.
 
 ## O que o servidor garante
 
