@@ -35,6 +35,7 @@
         <section class="card2"><h2>Itens</h2><div style="overflow-x:auto"><table><thead><tr><th>Bolsa</th><th>Qtd.</th><th>Preço</th><th>Subtotal</th><th>Lucro</th></tr></thead><tbody id="items"></tbody></table></div>
           <div class="tot" id="tot"></div></section>
         <section class="card2"><h2 id="dlvTitle">Retirada</h2><div id="pickup" style="white-space:pre-line"></div>
+          <p class="pill ok" id="labelInfo" hidden></p>
           <a class="btn" id="labelBtn" hidden>Baixar etiqueta (PDF)</a>
           <p class="small" id="dlvHelp"></p></section>
         <section class="card2"><h2>Excluir venda</h2><p class="small">Apaga o pedido de vez. Se ele não estiver cancelado, as bolsas voltam para o estoque. Não dá para desfazer.</p><button class="ghost danger" id="delOrder">Excluir este pedido</button></section>
@@ -56,6 +57,7 @@
 {
 const code=new URLSearchParams(location.search).get('code')||'';
 let S=null,O=null;
+window.__reloadAfterLabel=()=>load();
 async function load(){
   try{S=await api('/api/admin')}catch(e){if(e.status===401){location.href='/painel';return}$('loading').textContent='Não foi possível carregar: '+e.message;return}
   O=S.orders.find(o=>o.code===code);
@@ -85,7 +87,8 @@ function render(){
   $('tot').innerHTML=`${O.discount_cents||ship?`<div><span>Subtotal</span><span>${brl(sub)}</span></div>`:''}${O.discount_cents?`<div><span>Cupom ${esc(O.coupon)}</span><span>− ${brl(O.discount_cents)}</span></div>`:''}${ship?`<div><span>Envio com etiqueta</span><span>+ ${brl(ship)}</span></div>`:''}<div class="big"><span>Total</span><span>${brl(O.total_cents)}</span></div>${hasCost?`<div><span>Lucro</span><span>${brl(profit-(O.discount_cents||0))}</span></div>`:''}`;
   const etq=O.delivery==='etiqueta';
   $('dlvTitle').textContent=etq?'Envio com etiqueta do cliente':'Retirada';
-  $('labelBtn').hidden=!etq;if(etq)$('labelBtn').href='/api/admin/etiqueta?code='+encodeURIComponent(O.code);
+  $('labelBtn').hidden=!etq;if(etq){$('labelBtn').href='/api/admin/etiqueta?code='+encodeURIComponent(O.code);$('labelBtn').textContent=O.label_printed_at?'Baixar etiqueta de novo (PDF)':'Baixar etiqueta (PDF)'}
+  $('labelInfo').hidden=!(etq&&O.label_printed_at);if(etq&&O.label_printed_at)$('labelInfo').textContent=`✓ Etiqueta impressa ${printedAt(O.label_printed_at)}`;
   $('pickup').textContent=etq?`O cliente anexou a etiqueta de envio${O.ship_cents?` e pagou ${brl(O.ship_cents)} de taxa`:''}. Baixe, imprima e cole no pacote.${O.ship_by&&!['Enviado','Cancelado'].includes(O.status)?`\nPostagem prevista: ${shipLabel(O.ship_by,S.today)}.`:''}`
     :O.address&&!['Retirada no local'].includes(O.address)?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
   $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar o cliente que foi enviado”, no topo: abre o WhatsApp dele e o status muda sozinho para “Enviado”.'

@@ -79,6 +79,11 @@ function askWa(o,cfg){
 // Status que aparecem no menu. Enviado e Cancelado não entram (só aparecem se o pedido já estiver nele).
 const HIDDEN_ST=['Enviado','Cancelado'];
 const statusOpts=(all,cur)=>all.filter(s=>!HIDDEN_ST.includes(s)||s===cur).map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
+// "Etiqueta impressa às 14:32" (com a data se não for hoje).
+const printedAt=t=>{if(!t)return '';const d=new Date(t),h=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  return d.toDateString()===new Date().toDateString()?`hoje às ${h}`:`${d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})} às ${h}`};
+// Clicou em baixar etiqueta: depois de um instante recarrega para aparecer "impressa".
+document.addEventListener('click',e=>{if(e.target.closest('a[href*="/api/admin/etiqueta"]')&&typeof window.__reloadAfterLabel==='function')setTimeout(window.__reloadAfterLabel,1200)});
 const canReady=o=>!['Retirado','Enviado','Cancelado'].includes(o.status)||(o.delivery==='etiqueta'&&o.status==='Enviado');
 // Status que o aviso marca: envio com etiqueta vira "Enviado"; retirada vira "Pronto para retirada".
 const readyStatus=o=>o.delivery==='etiqueta'?'Enviado':'Pronto para retirada';

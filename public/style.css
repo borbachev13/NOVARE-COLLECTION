@@ -670,3 +670,6 @@ header .nbwrap+*{margin-left:0}
 .qty .qtyin{width:64px;min-height:40px;text-align:center;padding:4px;font-weight:600;-moz-appearance:textfield}
 .qty.big .qtyin{width:84px;font-size:20px}
 .qty .qtyin::-webkit-outer-spin-button,.qty .qtyin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+/* etiqueta impressa */
+.pill.ok{color:#1f6b3d;border-color:#9fd1b3;background:#eef8f1}
+p.pill.ok{justify-self:start;margin:0}

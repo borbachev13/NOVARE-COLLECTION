@@ -195,6 +195,7 @@ function showLogin(v){if(v&&NB.on){document.getElementById('nbWrap')?.remove();N
 // Sininho: quando chega venda nova, atualiza a lista (se você não estiver digitando).
 document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda'||n.kind==='cadastro')&&!(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)))load()});
 $('bkSend').onclick=async()=>{try{await api('/api/admin/backup/send',{method:'POST'});toast('Backup enviado ao painel.');load()}catch(e){toast(e.message)}};
+window.__reloadAfterLabel=()=>load();
 async function load(){
   try{S=await api('/api/admin');showLogin(false);render();adminBell()}
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
@@ -309,13 +310,13 @@ function renderSum(){
 // "Para postar": pedidos com etiqueta, ainda não enviados, com postagem prevista até hoje.
 function renderShip(){
   const open=S.orders.filter(o=>o.delivery==='etiqueta'&&!['Enviado','Cancelado'].includes(o.status));
-  const due=open.filter(o=>o.ship_by<=S.today).sort((a,b)=>a.ship_by.localeCompare(b.ship_by)||a.created_at-b.created_at),later=open.length-due.length;
+  const due=open.filter(o=>o.ship_by<=S.today).sort((a,b)=>b.created_at-a.created_at),later=open.length-due.length;
   $('toShip').hidden=!open.length;
   $('toShip').innerHTML=`<div class="payrow"><b>Para postar hoje · ${due.length}</b><span class="small">corte às ${esc(S.cfg.ship_cutoff||'13:15')}, seg a sex${later?` · ${later} para os próximos dias`:''}</span></div>`
     +(due.length?due.map(o=>{const late=o.ship_by<S.today;return `<div class="shiprow">
       <span><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a> · ${esc(o.name)} <span class="small">· ${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join(', ')}</span>
-      ${late?`<span class="pill bad">atrasado · era ${esc(o.ship_by.split('-').reverse().slice(0,2).join('/'))}</span>`:''}${o.due_cents&&o.pay!=='Fiado'?'<span class="pill bad">PIX não pago</span>':''}</span>
-      <span class="acts2"><a class="btn mini ghost" href="/api/admin/etiqueta?code=${encodeURIComponent(o.code)}">Baixar etiqueta</a>${readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">Avisar que foi enviado</a>`:''}</span></div>`}).join('')
+      ${late?`<span class="pill bad">atrasado · era ${esc(o.ship_by.split('-').reverse().slice(0,2).join('/'))}</span>`:''}${o.due_cents&&o.pay!=='Fiado'?'<span class="pill bad">PIX não pago</span>':''}${o.label_printed_at?`<span class="pill ok">✓ Etiqueta impressa ${esc(printedAt(o.label_printed_at))}</span>`:''}</span>
+      <span class="acts2"><a class="btn mini ghost" href="/api/admin/etiqueta?code=${encodeURIComponent(o.code)}">${o.label_printed_at?'Baixar de novo':'Baixar etiqueta'}</a>${readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">Avisar que foi enviado</a>`:''}</span></div>`}).join('')
       :'<p class="small">Nada para postar hoje.</p>');
 }
 function renderOrders(){

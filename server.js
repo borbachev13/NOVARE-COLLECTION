@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS notifs(
     db.exec("UPDATE orders SET status='Retirado' WHERE status='Entregue'");
   }
   add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
+  add('orders', 'label_printed_at', 'INTEGER NOT NULL DEFAULT 0'); // quando a etiqueta foi baixada/impressa pela 1ª vez
 }
 
 const DEFAULT_CFG = { backup_email: '', last_backup_mail: '', backup_mail_status: '', last_snapshot: '', name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
@@ -775,6 +776,7 @@ const routes = {
     if (!o || !/^[a-f0-9]{32}$/.test(o.label_id)) throw new HttpError(404, 'Esse pedido não tem etiqueta');
     let data;
     try { data = fs.readFileSync(path.join(LABELS, `${o.label_id}.pdf`)); } catch { throw new HttpError(404, 'Arquivo da etiqueta não encontrado'); }
+    db.prepare('UPDATE orders SET label_printed_at=? WHERE code=? AND label_printed_at=0').run(Date.now(), o.code); // marca como impressa
     res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="etiqueta-pedido-${o.code}.pdf"`, 'Cache-Control': 'no-store' });
     res.end(data);
   },
