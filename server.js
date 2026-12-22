@@ -167,6 +167,13 @@ CREATE TABLE IF NOT EXISTS notifs(
 
 const DEFAULT_CFG = { backup_email: '', last_backup_mail: '', backup_mail_status: '', last_snapshot: '', name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
 for (const [k, v] of Object.entries(DEFAULT_CFG)) db.prepare('INSERT OR IGNORE INTO config(k,v) VALUES(?,?)').run(k, v);
+// Uma vez só: a loja trabalha com estoque ilimitado (drop), então todas as variações passam a ilimitado.
+// O número antigo fica guardado: se desmarcar "Ilimitado" no produto, ele volta.
+if (!db.prepare("SELECT 1 FROM config WHERE k='mig_ilimitado'").get()) {
+  const n = db.prepare('UPDATE stock SET unlimited=1 WHERE unlimited=0').run().changes;
+  db.prepare("INSERT INTO config(k,v) VALUES('mig_ilimitado',?)").run(String(Date.now()));
+  if (n) console.log(`Estoque: ${n} variações passaram a ilimitado.`);
+}
 // Chaves dos avisos no celular (Web Push): criadas uma vez, guardadas no banco.
 const VAPID = (() => {
   const g = k => db.prepare('SELECT v FROM config WHERE k=?').get(k)?.v;
@@ -419,7 +426,7 @@ function createOrder(c, items, { pay, status = STATUS[0], origin = 'site', admin
   const lines = [];
   for (const it of items.slice(0, 30)) {
     const qty = Math.floor(+it.qty);
-    if (!(qty >= 1 && qty <= (admin ? 999 : 20))) bad('Quantidade inválida');
+    if (!(qty >= 1 && qty <= 9999)) bad('Quantidade inválida'); // sem limite por pedido (drop: cada bolsa vai separada); só o estoque trava
     const p = db.prepare(`SELECT * FROM products WHERE id=? ${admin ? '' : 'AND active=1'}`).get(+it.id);
     const s = p && db.prepare('SELECT * FROM stock WHERE product_id=? AND size=?').get(p.id, String(it.size));
     if (!p || !s) bad('Produto indisponível. Recarregue a página.');

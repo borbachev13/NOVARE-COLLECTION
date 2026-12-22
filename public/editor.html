@@ -98,7 +98,7 @@
 const MAX_PH=8,MAX_VID=2,VID_MB=60;
 const id=+new URLSearchParams(location.search).get('id')||0;
 let cats=[];
-let P={id:0,name:'',category_id:null,price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:false}]};
+let P={id:0,name:'',category_id:null,price_cents:0,cost_cents:0,description:'',images:[],active:true,stock:[{size:'Único',qty:0,unlimited:true}]}; // a loja trabalha com estoque ilimitado
 let ups=[],dirty=false,saving=false; // ups: envios em andamento {kind,pct}
 const nPh=()=>P.images.filter(safeImg).length, nVid=()=>P.images.filter(safeVid).length;
 // Mesmo formato que o servidor grava: maiúsculas e espaços viram hífen.
@@ -268,7 +268,7 @@ document.addEventListener('click',e=>{
   if(t.id==='newCatBtn'){showNewCat(true);return}
   if(t.id==='newCatCancel'){showNewCat(false);return}
   if(t.id==='newCatSave'){createCat();return}
-  if(t.id==='addVar'){P.stock.push({size:'',qty:0,unlimited:false});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
+  if(t.id==='addVar'){P.stock.push({size:'',qty:0,unlimited:true});dirty=true;renderVars();$('vars').querySelector(`[data-vs="${P.stock.length-1}"]`).focus()}
 });
 document.addEventListener('input',e=>{
   const t=e.target;dirty=true;

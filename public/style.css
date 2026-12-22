@@ -666,3 +666,7 @@ header .nbwrap+*{margin-left:0}
 .pushok{margin:0;padding:8px 12px;border-left:4px solid #1f8a4c;color:#1f6b3d}
 .pushhint{border-color:var(--gold,#c49a58);display:grid;gap:8px}
 .pushhint[hidden]{display:none}
+/* quantidade digitável (página da bolsa e carrinho) */
+.qty .qtyin{width:64px;min-height:40px;text-align:center;padding:4px;font-weight:600;-moz-appearance:textfield}
+.qty.big .qtyin{width:84px;font-size:20px}
+.qty .qtyin::-webkit-outer-spin-button,.qty .qtyin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}

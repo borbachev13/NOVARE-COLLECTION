@@ -184,7 +184,7 @@ let cart=[];try{cart=JSON.parse(localStorage.getItem('cart'))||[]}catch{}
 const saveCart=()=>{try{localStorage.setItem('cart',JSON.stringify(cart))}catch{}};
 const pad=n=>String(n).padStart(2,'0');
 const prod=id=>store?.products.find(p=>p.id===id);
-const stockOf=(p,s)=>Math.min(20,varLeft(p,s)); // no máximo 20 por pedido
+const stockOf=(p,s)=>varLeft(p,s); // sem limite por pedido: só o estoque (ilimitado = sem trava)
 const isOpen=()=>store&&(!store.cfg.date||new Date(store.cfg.date)<=new Date());
 const logged=()=>!!store?.me;
 const P=()=>location.pathname;
@@ -279,7 +279,7 @@ function renderProduct(resetImg=true){
   if(!logged())buy=`<a class="btn" href="${loginLink()}">Entrar para comprar</a><p class="small">Ainda não tem conta? <a href="/cadastro?volta=${encodeURIComponent(P())}">Crie em um minuto</a>.</p>`;
   else{
     const max=sel?stockOf(p,sel):0;qty=Math.max(1,Math.min(qty,max||1));
-    buy=`${l&&open?`<div><div class="lbl">Quantidade</div><div class="qty big"><button data-q="-1" aria-label="Diminuir quantidade" ${qty<=1?'disabled':''}>−</button><span id="qtyN" aria-live="polite">${qty}</span><button data-q="1" aria-label="Aumentar quantidade" ${!sel||qty>=max?'disabled':''}>+</button></div>${sel&&max<20&&qty>=max?`<div class="small">Máximo disponível: ${max}</div>`:''}</div>`:''}
+    buy=`${l&&open?`<div><div class="lbl">Quantidade</div><div class="qty big"><button data-q="-1" aria-label="Diminuir quantidade" ${qty<=1?'disabled':''}>−</button><input id="qtyN" class="qtyin" type="number" inputmode="numeric" min="1" ${Number.isFinite(max)&&max>0?`max="${max}"`:''} value="${qty}" aria-label="Quantidade"><button data-q="1" aria-label="Aumentar quantidade" ${!sel||qty>=max?'disabled':''}>+</button></div>${sel&&Number.isFinite(max)&&qty>=max?`<div class="small">Máximo disponível: ${max}</div>`:''}</div>`:''}
     <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?(qty>1?`Adicionar ${qty} ao carrinho`:'Adicionar ao carrinho'):'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}`;
   }
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
@@ -551,7 +551,7 @@ function renderCart(){
   const t=`<div class="tot" id="coTot">${totHtml()}</div>`;
   if(stage==='cart'){
     b.innerHTML=cart.map((i,ix)=>{const p=prod(i.id);return `<div class="line"><div class="th">${cover(p,'ph',varImg(p,i.size))}</div><div><b>${esc(p.name)}</b><div class="small">${p.stock.length>1?esc(sizeName(i.size))+' · ':''}${brl(p.price_cents)}</div></div>
-    <div class="qty"><button data-dec="${ix}" aria-label="Menos">−</button><span>${i.qty}</span><button data-inc="${ix}" aria-label="Mais">+</button></div></div>`}).join('')+t+`<button id="toCheckout" ${isOpen()?'':'disabled'}>Finalizar pedido</button>`;
+    <div class="qty"><button data-dec="${ix}" aria-label="Menos">−</button><input class="qtyin" type="number" inputmode="numeric" min="1" value="${i.qty}" data-cq="${ix}" aria-label="Quantidade"><button data-inc="${ix}" aria-label="Mais">+</button></div></div>`}).join('')+t+`<button id="toCheckout" ${isOpen()?'':'disabled'}>Finalizar pedido</button>`;
     return;
   }
   if(b.querySelector('#checkout'))return; // não refaz o formulário enquanto a pessoa digita
@@ -633,6 +633,12 @@ $('heroCta').addEventListener('click',()=>$('shop').scrollIntoView({behavior:mat
 document.addEventListener('submit',e=>{if(e.target.id==='checkout')placeOrder(e)});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='cpIn'){e.preventDefault();applyCoupon()}});
 document.addEventListener('change',e=>{
+  // quantidade digitada (página da bolsa e carrinho): só respeita o estoque de verdade
+  if(e.target.id==='qtyN'){const p=prod(prodId()),s=p&&pick[p.id],max=s?stockOf(p,s):1;let n=Math.floor(+e.target.value)||1;
+    if(n>max){n=max;toast(`Só tem ${max} dessa variação`)}qty=Math.max(1,n);renderProduct(false);return}
+  if(e.target.dataset.cq!==undefined){const ix=+e.target.dataset.cq,i=cart[ix];if(!i)return;applied=null;let n=Math.floor(+e.target.value);
+    if(!(n>0)){cart.splice(ix,1)}else{const max=stockOf(prod(i.id),i.size);if(n>max){n=max;toast(`Só tem ${max} dessa variação`)}i.qty=n}
+    saveCart();renderCart();return}
   if(e.target.name==='dlv'){delivery=e.target.value;$('dlvRet').hidden=delivery!=='retirada';$('dlvEtq').hidden=delivery!=='etiqueta';$('coTot').innerHTML=totHtml();$('formErr').textContent=''}
   if(e.target.id==='etqFile'){sendLabel(e.target.files[0]);e.target.value=''}
 });
