@@ -629,7 +629,22 @@ const routes = {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
     const cfg = getCfg();
-    return { me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, sku, ...i }) => i) })), pix: cfg.pix, pix_name: cfg.pix_name, pix_city: cfg.pix_city, whatsapp: cfg.whatsapp, pickup: cfg.pickup, today: brToday() };
+    // Histórico de pagamentos do fiado: lançamentos feitos juntos (ex.: "acertar o fiado" em vários pedidos) viram um só.
+    const rows = db.prepare(`SELECT p.amount_cents, p.created_at, p.order_code, o.total_cents, o.paid FROM payments p JOIN orders o ON o.code=p.order_code
+      WHERE o.customer_id=? AND o.pay='Fiado' ORDER BY p.created_at DESC, p.id DESC LIMIT 300`).all(me.id);
+    // Em ordem de data: o pagamento que completou o pedido aparece como "quitado"; os outros, como "parcial".
+    const pay_history = [], run = {};
+    for (const r of rows.reverse()) {
+      run[r.order_code] = (run[r.order_code] || 0) + r.amount_cents;
+      const item = { code: r.order_code, cents: r.amount_cents, total: r.total_cents, quitou: run[r.order_code] >= r.total_cents };
+      const last = pay_history[pay_history.length - 1];
+      if (last && r.created_at - last.at < 1000) { // mesmo lançamento (ex.: acerto que cobriu vários pedidos)
+        last.cents += r.amount_cents; const same = last.orders.find(x => x.code === item.code);
+        if (same) { same.cents += item.cents; same.quitou = item.quitou; } else last.orders.push(item);
+      } else pay_history.push({ at: r.created_at, cents: r.amount_cents, orders: [item] });
+    }
+    pay_history.reverse(); // mais recente primeiro
+    return { pay_history, me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, sku, ...i }) => i) })), pix: cfg.pix, pix_name: cfg.pix_name, pix_city: cfg.pix_city, whatsapp: cfg.whatsapp, pickup: cfg.pickup, today: brToday() };
   },
   'PUT /api/conta': async (req, res) => {
     const me = getCustomer(req);

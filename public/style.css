@@ -673,3 +673,7 @@ header .nbwrap+*{margin-left:0}
 /* etiqueta impressa */
 .pill.ok{color:#1f6b3d;border-color:#9fd1b3;background:#eef8f1}
 p.pill.ok{justify-self:start;margin:0}
+/* histórico de pagamentos do fiado (Minha conta) */
+.payhist{margin-top:16px}
+.payhist .paid{color:#1f6b3d;white-space:nowrap}
+.payhist li>span{display:grid;gap:2px}

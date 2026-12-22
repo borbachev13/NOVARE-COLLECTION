@@ -132,6 +132,7 @@
   <section class="band"><div class="wrap">
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="contaTitle">Minha conta</h1><button class="ghost" id="logoutBtn">Sair</button></div>
     <div id="myFiado"></div>
+    <div id="myPays"></div>
     <h2>Meus pedidos</h2>
     <div id="myOrders"><p class="small">Carregando…</p></div>
     <details class="box"><summary>Meus dados</summary>
@@ -438,6 +439,7 @@ const STEP_ETQ=['Aguardando pagamento','Pago','Etiqueta impressa','Enviado'],STE
 const fiadoIdx=st=>({'Pronto para retirada':1,'Retirado':2}[st]??0);
 const payLabel=o=>o.pay==='Fiado'?(o.paid?'Fiado · quitado':o.paid_cents?`Fiado · pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:'Fiado · em aberto'):o.pay==='WhatsApp'?'Combinado no WhatsApp':'PIX';
 const pickupHtml=t=>t?`<div class="pickup"><b>Retirada</b><div>${esc(t)}</div></div>`:'';
+let phAll=false; // histórico de pagamentos: mostra só os 8 últimos até pedir todos
 async function renderConta(){
   if(!logged()){nav(`/entrar?volta=/conta`);return}
   document.title='Minha conta · '+store.cfg.name;
@@ -459,6 +461,12 @@ async function renderConta(){
     <div class="small">${account.me.cycle==='mensal'?'Seu fiado fecha no último dia do mês. A cobrança sai na primeira quarta depois, às 8h, e vence na segunda seguinte.':'A semana vai de sábado a sexta. A cobrança sai na quarta seguinte às 8h e vence na segunda depois.'}</div>
     ${code?`<div><b>Pagar ${brl(pay)}${chargedT&&chargedT<ft?' (o que já foi cobrado)':''} por PIX:</b></div>${pixQr(code)}<div class="bar"><input readonly value="${esc(code)}" aria-label="PIX copia e cola"><button data-copy="${esc(code)}">Copiar PIX</button></div><div class="small">Depois de pagar, mande o comprovante para a loja.</div>`:''}
     ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
+  // Histórico dos pagamentos do fiado (o que a loja já registrou), do mais recente para o mais antigo.
+  const ph=account.pay_history||[],dt=t=>new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',',' às');
+  $('myPays').innerHTML=ph.length?`<section class="fiadobox payhist"><div class="lbl">Histórico de pagamentos do fiado</div>
+    <div class="small">Total pago: <b>${brl(ph.reduce((a,p)=>a+p.cents,0))}</b> em ${ph.length} ${ph.length===1?'pagamento':'pagamentos'}</div>
+    <ul>${ph.slice(0,phAll?ph.length:8).map(p=>`<li><span><b>${dt(p.at)}</b><span class="small">${p.orders.map(x=>`Pedido ${esc(num(x.code))} · ${x.quitou?'quitado':`parcial (${brl(x.cents)} de ${brl(x.total)})`}`).join(' · ')}</span></span><b class="paid">${brl(p.cents)}</b></li>`).join('')}</ul>
+    ${ph.length>8&&!phAll?`<button type="button" class="ghost" id="phAll">Ver todos os ${ph.length}</button>`:''}</section>`:'';
   $('myOrders').innerHTML=account.orders.length?account.orders.map(o=>{
     const fi=o.pay==='Fiado',etq=o.delivery==='etiqueta',steps=etq?(fi?STEP_ETQ_FIADO:STEP_ETQ):fi?STEP_FIADO:STEP,si=etq?(o.status==='Enviado'?steps.length-1:o.label_printed_at?steps.length-2:fi?0:Math.max(0,STEP_ETQ.indexOf(o.status))):fi?fiadoIdx(o.status):STEP.indexOf(o.status),wa=(account.whatsapp||'').replace(/\D/g,'');
     return `<article class="order"><div class="oh"><b class="code" style="font-size:24px">Pedido ${esc(num(o.code))}</b><span class="pill ${o.status==='Cancelado'?'bad':''}">${esc(o.status)}</span></div>
@@ -614,6 +622,7 @@ document.addEventListener('click',e=>{
     case 'cartBtn':openCart(true);break;
     case 'closeCart':openCart(false);break;
     case 'keepShop':stage='cart';openCart(false);break;
+    case 'phAll':phAll=true;renderConta();break;
     case 'toCheckout':stage='form';renderCart();break;
     case 'backCart':stage='cart';renderCart();break;
     case 'cpBtn':if(applied){applied=null;$('cpIn').value='';$('cpMsg').textContent='';t.textContent='Aplicar';$('coTot').innerHTML=totHtml()}else applyCoupon();break;
