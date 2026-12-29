@@ -89,6 +89,15 @@ cada deploy.** No Railway, anexe um volume ao serviço: o servidor usa o volume 
 **Numa VPS sem Docker**: instale o Node 22, rode `npm start` com `pm2` ou `systemd`
 e coloque um Nginx ou Caddy na frente para ter HTTPS.
 
+## Chat do site
+
+Revendedor logado tem o botão **Chat** na loja: manda mensagem, foto ou PDF (ex.: comprovante do PIX) para a loja, sem
+sair do site. "Enviar pedido para a loja", "Falar com a loja sobre este pedido/fiado" e "Enviar comprovante" abrem o chat
+(o "esqueci minha senha" continua no WhatsApp, porque a pessoa ainda não entrou). No painel, a aba **Chat** lista as
+conversas com o número de não lidas; cada mensagem nova vira notificação no sininho e aviso no celular. Ao mudar o
+status de um pedido, o painel oferece "Mandar no chat do site" além do WhatsApp. Marcas de lida (✓✓) dos dois lados.
+Os arquivos ficam em `chat/` na pasta de dados (vão no backup .zip); cada um só abre para a loja e para o dono da conversa.
+
 ## App do painel e avisos no celular
 
 O painel pode ser instalado como app (`painel.webmanifest`, ícones `icone-*.png`). Em Configurações > Avisos no celular
