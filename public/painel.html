@@ -192,6 +192,7 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/common.js"></script>
+<script src="/painel-chat.js"></script>
 <script src="/pix.js"></script>
 <script>
 {
@@ -199,7 +200,7 @@ let S=null,tab='Ped';
 const pad=n=>String(n).padStart(2,'0');
 const toLocalInput=iso=>{if(!iso)return'';const d=new Date(iso);return isNaN(d)?'':`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
 
-function showLogin(v){if(v&&NB.on){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
+function showLogin(v){if(v){window.adminChatStop?.()}if(v&&NB.on){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}$('loginForm').hidden=!v;$('app').hidden=v;$('logout').hidden=v;if(v)$('pw').focus()}
 // Sininho: quando chega venda nova, atualiza a lista (se você não estiver digitando).
 document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda'||n.kind==='cadastro')&&!(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)))load()});
 $('bkSend').onclick=async()=>{try{await api('/api/admin/backup/send',{method:'POST'});toast('Backup enviado ao painel.');load()}catch(e){toast(e.message)}};

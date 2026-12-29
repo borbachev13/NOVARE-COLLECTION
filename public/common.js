@@ -175,7 +175,7 @@ async function bellPoll(first){
   catch(e){if(e.status===401){document.getElementById('nbWrap')?.remove();NB.on=false;clearInterval(NB.t)}}
 }
 function adminBell(){
-  if(NB.on)return;const h=document.querySelector('header');if(!h)return;NB.on=true;
+  if(NB.on)return;const h=document.querySelector('header');if(!h)return;NB.on=true;window.adminChatInit?.();
   const w=document.createElement('div');w.id='nbWrap';w.className='nbwrap';
   w.innerHTML=`<button type="button" class="nbbtn" id="nbBtn" aria-haspopup="true" aria-expanded="false">${BELL_SVG}<span class="nbcount" hidden></span></button><div class="nbpanel" id="nbPanel" hidden></div>`;
   const ref=h.querySelector('.btn,button');ref?h.insertBefore(w,ref):h.appendChild(w);

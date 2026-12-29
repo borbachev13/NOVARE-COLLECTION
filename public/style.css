@@ -727,3 +727,10 @@ p.pill.ok{justify-self:start;margin:0}
 .achd>div b,.achd>div small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:760px){.achd{flex-wrap:wrap;gap:6px 10px;padding:8px 10px}.achd>div{flex:1 1 0}.achd b{font-size:19px}
   .achd>.bar{flex:1 1 100%;justify-content:flex-start}.achd .btn.mini,.achd .acback{min-height:36px;padding:4px 12px;font-size:14px}}
+/* chat flutuante do painel */
+.pcbox .chathd{gap:8px}.pcbox .chathd>div{flex:1;min-width:0}
+.pcbox .chathd small a{color:inherit;text-decoration:underline}
+.pcback{font-size:22px;min-width:40px;padding:0}
+.pcbody{flex:1;display:flex;flex-direction:column;min-height:0}
+.pcq{margin:10px;width:calc(100% - 20px)}
+.pclist{flex:1;overflow-y:auto}
