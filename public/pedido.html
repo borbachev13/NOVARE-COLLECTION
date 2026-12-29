@@ -45,6 +45,7 @@
           <form class="catnew" id="partForm"><label>Registrar pagamento (R$)<input id="partVal" inputmode="decimal" placeholder="Ex.: 100,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
           <button class="ghost" id="togglePaid"></button><div id="payHist"></div></section>
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
+        <section class="card2"><h2>Chat do site</h2><p class="small">Converse com o revendedor pelo chat da loja.</p><a class="btn" id="pdChat">Abrir chat com o cliente</a></section>
         <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
       </div>
     </div>
@@ -94,6 +95,7 @@ function render(){
   $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar o cliente que foi enviado”, no topo: abre o WhatsApp dele e o status muda sozinho para “Enviado”.'
     :'Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.';
   const c=S.customers.find(x=>x.id===O.customer_id);
+  $('pdChat').hidden=!O.customer_id;if(O.customer_id)$('pdChat').href=`/painel#chat-${O.customer_id}`;
   const wa=O.whatsapp.replace(/\D/g,'');
   $('cli').innerHTML=`<b>${esc(O.name)}</b><div>${esc(O.whatsapp)}</div><div class="small">${esc(O.email||'')}</div>${c?`<div class="small">${c.orders} ${c.orders===1?'pedido':'pedidos'} · já comprou ${brl(c.spent)}</div>`:''}`;
   const first=O.name.split(' ')[0],items=O.items.map(i=>`${i.qty}x ${i.name}${['U','Único'].includes(i.size)?'':' ('+i.size+')'}`).join(', ');

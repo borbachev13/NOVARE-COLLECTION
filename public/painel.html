@@ -39,6 +39,7 @@
     <div class="tabs" role="tablist">
       <button id="tIni" class="on">Início</button>
       <button id="tPed">Pedidos</button>
+      <button id="tChat">Chat <b class="tabcount" id="chatTabCount" hidden></b></button>
       <button id="tProd">Produtos</button>
       <button id="tCat">Categorias</button>
       <button id="tCli">Clientes</button>
@@ -59,6 +60,13 @@
       </div>
       <h3 class="hisub">Visão geral</h3>
       <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div id="pChat" hidden>
+      <div class="achat" id="achat">
+        <div class="aclist"><input id="acQ" placeholder="Buscar conversa" aria-label="Buscar conversa"><div id="acList"><p class="small">Carregando…</p></div></div>
+        <section class="acthread" id="acThread"><p class="acempty">Escolha uma conversa ao lado.<br><span class="small">Para falar com um revendedor que ainda não mandou mensagem, abra o cliente e toque em “Abrir chat”.</span></p></section>
+      </div>
     </div>
 
     <div id="pPed" hidden>
@@ -197,7 +205,7 @@ document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda
 $('bkSend').onclick=async()=>{try{await api('/api/admin/backup/send',{method:'POST'});toast('Backup enviado ao painel.');load()}catch(e){toast(e.message)}};
 window.__reloadAfterLabel=()=>load();
 async function load(){
-  try{S=await api('/api/admin');showLogin(false);render();adminBell()}
+  try{S=await api('/api/admin');showLogin(false);render();adminBell();if(tab==='Chat'){chatList();chatPull()}}
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}
 }
 
@@ -218,6 +226,7 @@ $('ncForm').addEventListener('submit',async e=>{e.preventDefault();const btn=$('
   finally{btn.disabled=false}});
 function render(){
   $('storageWarn').hidden=S.storage?.ok!==false;
+  chatBadge(S.chat_unread||0);
   {const b=S.backup||{},q=t=>new Date(t).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
    $('bkStatus').innerHTML=!b.on?'Backup automático <b>desligado</b>: no Railway, coloque PAINEL_URL e PAINEL_TOKEN nas Variables do site.'
      :'Backup automático <b>ligado</b>: toda noite às 3h vai uma cópia para o painel NOVARE (guarda 30 dias).'+(b.ok?` Último: ${q(b.ok.at)} (${(b.ok.bytes/1024).toFixed(0)} KB).`:' Ainda nenhum enviado.')+(b.err&&(!b.ok||b.err.at>b.ok.at)?` <span style="color:#b42318">Último erro (${q(b.err.at)}): ${esc(b.err.msg)}</span>`:'');
@@ -447,8 +456,76 @@ async function renderPush(){
 }
 document.addEventListener('novare:push',()=>{if(S)api('/api/admin').then(r=>{S.push=r.push;renderPush()}).catch(()=>renderPush())});
 document.addEventListener('click',e=>{if(e.target.id==='pushHintOff'){localStorage.setItem('pushHintOff','1');$('pushIni').hidden=true}});
+/* ---------- chat com os revendedores ---------- */
+const CH={list:[],cur:0,msgs:[],last:0,seen:0,cust:null,busy:false};
+const cfmt=s=>esc(s).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');
+const chm=t=>new Date(t).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+const chDay=t=>{const d=new Date(t),y=new Date(Date.now()-864e5);return d.toDateString()===new Date().toDateString()?'Hoje':d.toDateString()===y.toDateString()?'Ontem':d.toLocaleDateString('pt-BR',{day:'2-digit',month:'long'})};
+function chatBadge(n){const b=$('chatTabCount');b.textContent=n>99?'99+':n;b.hidden=!n}
+async function chatList(){
+  try{const r=await api('/api/admin/chats');CH.list=r.chats;chatBadge(r.unread);renderAcList()}catch(e){if(e.status===401)showLogin(true)}
+}
+function renderAcList(){
+  const q=$('acQ').value.toLowerCase().trim(),l=CH.list.filter(c=>!q||(c.name+' '+c.whatsapp).toLowerCase().includes(q));
+  $('acList').innerHTML=l.length?l.map(c=>`<button type="button" class="acitem${c.id===CH.cur?' on':''}${c.unread?' unread':''}" data-chat="${c.id}"><span><b>${esc(c.name)}</b><small>${c.from_admin?'Você: ':''}${esc(c.last)}</small></span><span class="acr"><small>${agoBR(c.at)}</small>${c.unread?`<b class="acn">${c.unread}</b>`:''}</span></button>`).join('')
+    :`<p class="small">${CH.list.length?'Nenhuma conversa com essa busca.':'Nenhuma mensagem ainda. Quando um revendedor escrever no chat do site, aparece aqui.'}</p>`;
+}
+async function chatOpen(id){
+  if(CH.cur!==id){CH.cur=id;CH.msgs=[];CH.last=0;CH.cust=null;$('achat').classList.add('open');
+    $('acThread').innerHTML='<p class="acempty">Carregando…</p>';if(location.hash!=='#chat-'+id)history.replaceState(null,'','#chat-'+id)}
+  await chatPull();renderAcList();
+}
+async function chatPull(){
+  if(!CH.cur||CH.busy)return;CH.busy=true;
+  try{const r=await api(`/api/admin/chat?id=${CH.cur}${CH.last?'&after='+CH.last:''}`);const first=!CH.cust;CH.cust=r.customer;
+    const add=r.msgs.filter(m=>!CH.msgs.some(x=>x.id===m.id));CH.msgs=CH.msgs.concat(add);CH.last=CH.msgs.length?CH.msgs[CH.msgs.length-1].id:0;
+    const seenCh=r.seen_upto!==CH.seen;CH.seen=r.seen_upto;if(first)renderThread();else if(add.length||seenCh)renderMsgs(add.length>0);
+    const it=CH.list.find(c=>c.id===CH.cur);if(it&&it.unread){it.unread=0;chatBadge(CH.list.reduce((a,c)=>a+c.unread,0));renderAcList()}}
+  catch(e){if(e.status===401)showLogin(true);else if(e.status===404)$('acThread').innerHTML='<p class="acempty">Cliente não encontrado.</p>'}
+  finally{CH.busy=false}
+}
+function renderThread(){
+  const c=CH.cust,w=c.whatsapp.replace(/\D/g,'');
+  $('acThread').innerHTML=`<div class="achd"><button type="button" class="ghost mini acback" id="acBack" aria-label="Voltar às conversas">‹</button><div><b>${esc(c.name)}</b><small>${esc(c.whatsapp)}${c.email?' · '+esc(c.email):''}</small></div>
+    <span class="bar" style="margin:0"><a class="btn mini ghost" href="/painel/cliente?id=${c.id}">Ver cliente</a>${w.length>=10?`<a class="btn mini ghost" href="https://wa.me/${w.length<=11?'55'+w:w}" target="_blank" rel="noopener">WhatsApp</a>`:''}</span></div>
+    <div class="chatlist" id="acMsgs"></div>
+    <form class="chatform" id="acForm"><button type="button" class="ghost chatclip" id="acClip" aria-label="Enviar foto ou PDF">📎</button><input type="file" id="acFile" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+      <textarea id="acText" rows="1" maxlength="4000" placeholder="Responder ${esc(c.name.split(' ')[0])}…" aria-label="Mensagem"></textarea><button type="submit" id="acSend">Enviar</button></form>`;
+  renderMsgs(true);
+  $('acBack').onclick=()=>{$('achat').classList.remove('open');CH.cur=0;history.replaceState(null,'','#chat');renderAcList()};
+  $('acClip').onclick=()=>$('acFile').click();
+  $('acFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)chatSendAdmin('',f)};
+  const ta=$('acText'),grow=()=>{ta.style.height='auto';ta.style.height=Math.min(160,ta.scrollHeight)+'px'};ta.oninput=grow;
+  ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&innerWidth>700){e.preventDefault();$('acForm').requestSubmit()}};
+  $('acForm').onsubmit=e=>{e.preventDefault();const t=ta.value.trim();if(t)chatSendAdmin(t).then(ok=>{if(ok){ta.value='';grow()}})};
+  if(innerWidth>700)ta.focus();
+}
+function renderMsgs(scroll){
+  const el=$('acMsgs');if(!el)return;const near=el.scrollHeight-el.scrollTop-el.clientHeight<80;let h='',ld='';
+  if(!CH.msgs.length)h='<p class="chatempty">Nenhuma mensagem ainda. Escreva abaixo: o revendedor vê no chat do site.</p>';
+  for(const m of CH.msgs){const d=chDay(m.at);if(d!==ld){h+=`<div class="chatday"><span>${d}</span></div>`;ld=d}
+    const mine=m.mine_admin,f=m.file,u=f?'/api/admin/chat/arquivo?f='+encodeURIComponent(f.id):'';
+    h+=`<div class="msg ${mine?'me':'them'}">${m.order_code?`<a class="chatchip" href="/painel/pedido?code=${encodeURIComponent(m.order_code)}">Pedido ${esc(num(m.order_code))}</a>`:''}${f?(f.kind==='img'?`<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc(f.name||'foto')}" loading="lazy"></a>`:`<a class="chatpdf" href="${u}">📎 ${esc(f.name||'arquivo.pdf')}</a>`):''}${m.body?`<div>${cfmt(m.body)}</div>`:''}<small>${chm(m.at)}${mine?` <span class="tick ${m.id<=CH.seen?'seen':''}" title="${m.id<=CH.seen?'Lida':'Enviada'}">${m.id<=CH.seen?'✓✓':'✓'}</span>`:''}</small></div>`}
+  el.innerHTML=h;if(scroll||near)el.scrollTop=el.scrollHeight;
+}
+async function chatSendAdmin(text,file,cid=CH.cur){
+  try{let body={id:cid,body:text};
+    if(file){if(file.size>8*1024*1024){toast('Arquivo grande demais (até 8 MB)');return false}
+      const up=await fetch('/api/admin/chat/arquivo?nome='+encodeURIComponent(file.name),{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});const u=await up.json();if(!up.ok)throw new Error(u.error||'Não foi possível enviar');
+      body={...body,file:u.file,file_name:u.name,body:$('acText')?.value.trim()||''};if($('acText'))$('acText').value=''}
+    const m=await api('/api/admin/chat',{method:'POST',body});
+    if(cid===CH.cur&&CH.cust){CH.msgs.push(m);CH.last=Math.max(CH.last,m.id);renderMsgs(true)}
+    chatList();return true}
+  catch(e){if(e.status===401)showLogin(true);toast(e.message);return false}
+}
+window.chatSendAdmin=chatSendAdmin;
+$('acQ').addEventListener('input',renderAcList);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-chat]');if(b){chatOpen(+b.dataset.chat)}});
+setInterval(()=>{if(S&&tab==='Chat'&&!document.hidden){chatList();chatPull()}},4000);
+document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='chat')){chatList();if(tab==='Chat')chatPull()}});
+
 function renderCfg(){renderBackup();renderPush();const c=S.cfg;$('cPixName').value=c.pix_name||'';$('cPixCity').value=c.pix_city||'';$('cCut').value=c.ship_cutoff||'13:15';$('cFee').value=((+c.label_fee||0)/100).toFixed(2).replace('.',',');$('cPickup').value=c.pickup||'';$('cName').value=c.name;$('cDrop').value=c.drop;$('cDate').value=toLocalInput(c.date);$('cPix').value=c.pix;$('cWa').value=c.whatsapp}
-const TABS={Ini:'',Ped:'#pedidos',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
+const TABS={Ini:'',Ped:'#pedidos',Chat:'#chat',Prod:'#produtos',Cat:'#categorias',Cli:'#clientes',Cob:'#cobranca',Cup:'#cupons',Cfg:'#configuracoes'};
 function setTab(t){tab=t;for(const x in TABS){$('p'+x).hidden=x!==t;$('t'+x).classList.toggle('on',x===t)}
   history.replaceState(null,'',TABS[t]||location.pathname)}
 
@@ -504,7 +581,7 @@ document.addEventListener('change',async e=>{
 $('clis').addEventListener('click',e=>{const r=e.target.closest('tr[data-href]');if(r&&!e.target.closest('a,button,input,select'))location.href=r.dataset.href});
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(/^t(Ini|Ped|Prod|Cat|Cli|Cob|Cup|Cfg)$/.test(t.id))setTab(t.id.slice(1));
+  if(/^t(Ini|Ped|Chat|Prod|Cat|Cli|Cob|Cup|Cfg)$/.test(t.id)){setTab(t.id.slice(1));if(t.id==='tChat')chatList()}
   if(t.dataset.go){const g=t.dataset.go;if(g==='novo-cliente'){setTab('Cli');ncReset(true)}else setTab({pedidos:'Ped',clientes:'Cli',cobranca:'Cob',produtos:'Prod',config:'Cfg'}[g]||'Ped');window.scrollTo({top:0});return}
   if(t.dataset.cmail){
     try{await api('/api/admin/customers/charge-mail',{method:'POST',body:{id:+t.dataset.cmail}});toast('Extrato enviado por e-mail')}
@@ -636,7 +713,7 @@ $('fPer').addEventListener('change',()=>{const c=$('fPer').value==='custom';$('p
 // clicar num resumo filtra o período (clicar de novo tira o filtro)
 $('sumbar').addEventListener('click',e=>{const b=e.target.closest('[data-per]');if(!b)return;$('fPer').value=$('fPer').value===b.dataset.per?'':b.dataset.per;$('perFrom').hidden=$('perTo').hidden=true;renderOrders()});
 setInterval(()=>{if(S&&(tab==='Ped'||tab==='Ini')&&!document.activeElement?.closest('form'))load()},30000);
-const tabFromHash=()=>{const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ini')};
+const tabFromHash=()=>{const m=/^#chat-(\d+)$/.exec(location.hash);if(m){setTab('Chat');chatOpen(+m[1]);return}const t=Object.keys(TABS).find(k=>TABS[k]&&TABS[k]===location.hash);setTab(t||'Ini')};
 if(location.hash)tabFromHash();
 window.addEventListener('hashchange',tabFromHash);
 load();

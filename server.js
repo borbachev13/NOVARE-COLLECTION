@@ -39,6 +39,7 @@ const BACKUP_ON = !!(PAINEL_URL && PAINEL_TOKEN);
 // Retirada: ... Pronto para retirada → Retirado. Envio com etiqueta do cliente: ... Pago → Enviado.
 const STATUS = ['Aguardando pagamento', 'Pago', 'Pronto para retirada', 'Retirado', 'Enviado', 'Cancelado'];
 const LABELS = path.join(DATA_DIR, 'etiquetas'); // PDFs de etiqueta enviados pelos clientes
+const CHATF = path.join(DATA_DIR, 'chat'); // fotos e PDFs mandados no chat (ex.: comprovante do PIX)
 const PICKUP = 'Retirada no local';
 // Fotos em /img/<id>.<ext> (miniatura em /img/<id>-t.jpg); vídeos em /vid/<id>.<ext>. Tudo na pasta uploads do volume.
 const MEDIA_RE = /^\/(img\/[a-f0-9]{32}\.(jpg|png|webp)|vid\/[a-f0-9]{32}\.(mp4|webm|mov))$/;
@@ -52,6 +53,7 @@ if (!ADMIN_PASSWORD) {
 }
 fs.mkdirSync(UPLOADS, { recursive: true });
 fs.mkdirSync(LABELS, { recursive: true });
+fs.mkdirSync(CHATF, { recursive: true });
 
 /* ---------- backup: restauração pendente ----------
    O painel deixa o backup enviado em .restore/ e reinicia o servidor. Aqui, antes de abrir o banco,
@@ -63,7 +65,7 @@ if (fs.existsSync(path.join(RESTORE, 'loja.db'))) {
   fs.mkdirSync(keep, { recursive: true });
   for (const f of ['loja.db', 'loja.db-wal', 'loja.db-shm']) if (fs.existsSync(path.join(DATA_DIR, f))) fs.renameSync(path.join(DATA_DIR, f), path.join(keep, f));
   fs.renameSync(path.join(RESTORE, 'loja.db'), path.join(DATA_DIR, 'loja.db'));
-  for (const [sub, dest] of [['uploads', UPLOADS], ['etiquetas', LABELS]]) {
+  for (const [sub, dest] of [['uploads', UPLOADS], ['etiquetas', LABELS], ['chat', CHATF]]) {
     const from = path.join(RESTORE, sub);
     if (fs.existsSync(from)) for (const f of fs.readdirSync(from)) fs.copyFileSync(path.join(from, f), path.join(dest, f));
   }
@@ -107,6 +109,11 @@ CREATE TABLE IF NOT EXISTS payments(
 CREATE TABLE IF NOT EXISTS order_items(
   order_code TEXT NOT NULL REFERENCES orders(code), product_id INTEGER NOT NULL,
   name TEXT NOT NULL, size TEXT NOT NULL, qty INTEGER NOT NULL, price_cents INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_msgs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, from_admin INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL DEFAULT '',
+  file TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', order_code TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+  seen_admin INTEGER NOT NULL DEFAULT 0, seen_customer INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS chat_by_customer ON chat_msgs(customer_id, id);
 CREATE TABLE IF NOT EXISTS push_subs(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, device TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notifs(
@@ -496,6 +503,57 @@ function pushNotif(id) {
   pushTo(subs, { title: n.title, body: n.body, url: n.link || '/painel', tag: `n${n.id}`, badge: unread }).catch(() => {});
 }
 
+/* ---------- chat do site (revendedor ⇄ loja) ---------- */
+const CHAT_FILE_RE = /^[a-f0-9]{32}\.(jpg|png|webp|pdf)$/;
+const chatFlood = new Map(); // no máximo 40 mensagens por minuto por revendedor
+function chatMsgOut(m) {
+  return { id: m.id, mine_admin: !!m.from_admin, body: m.body, at: m.at, order_code: m.order_code,
+    file: m.file ? { id: m.file, name: m.file_name, kind: m.file.endsWith('.pdf') ? 'pdf' : 'img' } : null,
+    seen_admin: !!m.seen_admin, seen_customer: !!m.seen_customer };
+}
+// Recebe o arquivo (foto ou PDF, até 8 MB) e devolve o nome guardado.
+async function chatUpload(req, url) {
+  const buf = await readBody(req, 8 * 1024 * 1024);
+  const ext = buf.subarray(0, 5).toString() === '%PDF-' ? 'pdf' : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpg'
+    : buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png'
+    : buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP' ? 'webp' : '';
+  if (!ext) bad('Envie uma foto (JPG, PNG ou WEBP) ou um PDF');
+  const id = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(CHATF, id), buf);
+  return { file: id, name: str(url.searchParams.get('nome'), 120, false) || (ext === 'pdf' ? 'arquivo.pdf' : 'foto') };
+}
+function chatPost(customerId, fromAdmin, b) {
+  const body = String(b.body ?? '').replace(/\r/g, '').trim().slice(0, 4000), file = String(b.file || '');
+  if (file && (!CHAT_FILE_RE.test(file) || !fs.existsSync(path.join(CHATF, file)))) bad('Arquivo não encontrado. Envie de novo.');
+  if (!body && !file) bad('Escreva uma mensagem');
+  if (file && db.prepare('SELECT 1 FROM chat_msgs WHERE file=?').get(file)) bad('Esse arquivo já foi enviado');
+  const order = String(b.order_code || '').replace(/\D/g, '').slice(0, 12);
+  if (order && !db.prepare('SELECT 1 FROM orders WHERE code=? AND customer_id=?').get(order, customerId)) bad('Pedido não encontrado');
+  const at = Date.now();
+  const id = Number(db.prepare('INSERT INTO chat_msgs(customer_id,from_admin,body,file,file_name,order_code,at,seen_admin,seen_customer) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(customerId, fromAdmin ? 1 : 0, body, file, file ? str(b.file_name, 120, false) : '', order, at, fromAdmin ? 1 : 0, fromAdmin ? 0 : 1).lastInsertRowid);
+  if (!fromAdmin) { // aviso no sininho e no celular: uma notificação por conversa, atualizada a cada mensagem
+    const c = db.prepare('SELECT name FROM customers WHERE id=?').get(customerId), title = `Mensagem de ${String(c?.name || 'cliente').split(' ')[0]}`;
+    const text = body ? body.replace(/\*/g, '').slice(0, 140) : file.endsWith('.pdf') ? '📎 Mandou um PDF' : '📷 Mandou uma foto';
+    const old = db.prepare("SELECT id FROM notifs WHERE kind='chat' AND ref=? AND read=0").get(String(customerId));
+    if (old) db.prepare('DELETE FROM notifs WHERE id=?').run(old.id);
+    notify('chat', customerId, title, text, '', `/painel#chat-${customerId}`);
+  }
+  return chatMsgOut(db.prepare('SELECT * FROM chat_msgs WHERE id=?').get(id));
+}
+function chatSend(res, file, admin) {
+  const full = path.join(CHATF, file), pdf = file.endsWith('.pdf');
+  if (!fs.existsSync(full)) throw new HttpError(404, 'Arquivo não encontrado');
+  res.writeHead(200, { ...HEADERS, 'Content-Type': pdf ? 'application/pdf' : MIME['.' + file.split('.').pop()] || 'application/octet-stream',
+    'Content-Disposition': `${pdf ? 'attachment' : 'inline'}; filename="${file}"`, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; img-src 'self'" });
+  res.end(fs.readFileSync(full));
+}
+function floodCheck(id) {
+  const t = (chatFlood.get(id) || []).filter(x => Date.now() - x < 60e3);
+  if (t.length >= 40) throw new HttpError(429, 'Muitas mensagens seguidas. Espere um pouquinho.');
+  t.push(Date.now()); chatFlood.set(id, t);
+}
+
 function readContact(b, emailOptional = false) {
   const c = { name: str(b.name, 120, true, 'nome'), whatsapp: str(b.whatsapp, 30, true, 'WhatsApp'), email: str(b.email, 120, !emailOptional, 'e-mail').toLowerCase() };
   if (!/\d{10,}/.test(c.whatsapp.replace(/\D/g, ''))) bad('WhatsApp inválido: use DDD e número');
@@ -536,6 +594,33 @@ const routes = {
   },
 
   // O cliente anexa o PDF da etiqueta de envio (até 5 MB). Devolve o id para o pedido.
+  // Chat (revendedor): mensagens da conversa com a loja. ?after=<id> traz só as novas. Abrir marca as da loja como lidas.
+  'GET /api/chat': (req, res, url) => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const after = Math.max(0, Math.floor(+url.searchParams.get('after') || 0)), peek = url.searchParams.get('so_contar') === '1';
+    const unread = db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE customer_id=? AND from_admin=1 AND seen_customer=0').get(me.id).n;
+    if (peek) return { unread };
+    const msgs = (after ? db.prepare('SELECT * FROM chat_msgs WHERE customer_id=? AND id>? ORDER BY id').all(me.id, after)
+      : db.prepare('SELECT * FROM (SELECT * FROM chat_msgs WHERE customer_id=? ORDER BY id DESC LIMIT 300) ORDER BY id').all(me.id)).map(chatMsgOut);
+    db.prepare('UPDATE chat_msgs SET seen_customer=1 WHERE customer_id=? AND from_admin=1 AND seen_customer=0').run(me.id);
+    const seen = db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat_msgs WHERE customer_id=? AND from_admin=0 AND seen_admin=1').get(me.id).m;
+    return { msgs, unread: 0, seen_upto: seen, store: getCfg().name };
+  },
+  'POST /api/chat': async req => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    floodCheck(me.id); return chatPost(me.id, false, await readJson(req));
+  },
+  'POST /api/chat/arquivo': async (req, res, url) => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    floodCheck(me.id); return chatUpload(req, url);
+  },
+  'GET /api/chat/arquivo': (req, res, url) => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const f = String(url.searchParams.get('f') || '');
+    if (!CHAT_FILE_RE.test(f) || !db.prepare('SELECT 1 FROM chat_msgs WHERE file=? AND customer_id=?').get(f, me.id)) throw new HttpError(404, 'Arquivo não encontrado');
+    chatSend(res, f);
+  },
+
   'POST /api/etiqueta': async (req, res, url) => {
     const me = getCustomer(req);
     if (!me) throw new HttpError(401, 'Entre na sua conta');
@@ -721,6 +806,37 @@ const routes = {
     return { unread: db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n, last: db.prepare('SELECT COALESCE(MAX(id),0) m FROM notifs').get().m,
       items: items.map(n => ({ ...n, read: !!n.read })) };
   },
+  // Chat (loja): lista de conversas, mensagens de uma conversa, responder e arquivos.
+  'GET /api/admin/chats': () => {
+    const rows = db.prepare(`SELECT c.id, c.name, c.whatsapp, m.body, m.file, m.from_admin, m.at,
+        (SELECT COUNT(*) FROM chat_msgs u WHERE u.customer_id=c.id AND u.from_admin=0 AND u.seen_admin=0) unread
+      FROM customers c JOIN chat_msgs m ON m.id=(SELECT MAX(id) FROM chat_msgs WHERE customer_id=c.id) ORDER BY m.at DESC`).all();
+    return { chats: rows.map(r => ({ id: r.id, name: r.name, whatsapp: r.whatsapp, at: r.at, unread: r.unread, from_admin: !!r.from_admin,
+      last: r.body ? r.body.replace(/\*/g, '').slice(0, 90) : r.file ? (r.file.endsWith('.pdf') ? '📎 PDF' : '📷 Foto') : '' })),
+      unread: db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE from_admin=0 AND seen_admin=0').get().n };
+  },
+  'GET /api/admin/chat': (req, res, url) => {
+    const id = Math.floor(+url.searchParams.get('id')), after = Math.max(0, Math.floor(+url.searchParams.get('after') || 0));
+    const c = db.prepare('SELECT id,name,whatsapp,email FROM customers WHERE id=?').get(id); if (!c) throw new HttpError(404, 'Cliente não encontrado');
+    const msgs = (after ? db.prepare('SELECT * FROM chat_msgs WHERE customer_id=? AND id>? ORDER BY id').all(id, after)
+      : db.prepare('SELECT * FROM (SELECT * FROM chat_msgs WHERE customer_id=? ORDER BY id DESC LIMIT 300) ORDER BY id').all(id)).map(chatMsgOut);
+    if (db.prepare('UPDATE chat_msgs SET seen_admin=1 WHERE customer_id=? AND from_admin=0 AND seen_admin=0').run(id).changes)
+      db.prepare("UPDATE notifs SET read=1 WHERE kind='chat' AND ref=? AND read=0").run(String(id));
+    const seen = db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat_msgs WHERE customer_id=? AND from_admin=1 AND seen_customer=1').get(id).m;
+    return { customer: { ...c, email: String(c.email).endsWith(NO_EMAIL) ? '' : c.email }, msgs, seen_upto: seen };
+  },
+  'POST /api/admin/chat': async req => {
+    const b = await readJson(req), id = Math.floor(+b.id);
+    if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
+    return chatPost(id, true, b);
+  },
+  'POST /api/admin/chat/arquivo': async (req, res, url) => chatUpload(req, url),
+  'GET /api/admin/chat/arquivo': (req, res, url) => {
+    const f = String(url.searchParams.get('f') || '');
+    if (!CHAT_FILE_RE.test(f) || !db.prepare('SELECT 1 FROM chat_msgs WHERE file=?').get(f)) throw new HttpError(404, 'Arquivo não encontrado');
+    chatSend(res, f, true);
+  },
+
   // Avisos no celular: chave pública, ativar/desativar neste aparelho e mandar um teste.
   'POST /api/admin/push/subscribe': async req => {
     const b = await readJson(req), s = b.subscription || {};
@@ -761,7 +877,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n, list: db.prepare('SELECT device,created_at,last_at,last_status,substr(endpoint,1,40) host FROM push_subs ORDER BY created_at DESC').all() }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), chat_unread: db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE from_admin=0 AND seen_admin=0').get().n, push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n, list: db.prepare('SELECT device,created_at,last_at,last_status,substr(endpoint,1,40) host FROM push_subs ORDER BY created_at DESC').all() }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {
@@ -1103,8 +1219,8 @@ const routes = {
     try {
       snapshotTo(tmp);
       const list = (dir, pre) => fs.readdirSync(dir).filter(f => fs.statSync(path.join(dir, f)).isFile()).map(f => ({ name: `${pre}/${f}`, file: path.join(dir, f) }));
-      const entries = [{ name: 'LEIA-ME.txt', data: Buffer.from(`Backup da loja ${getCfg().name} feito em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.\r\n\r\nPara restaurar: painel > Configurações > Backup > Restaurar backup, e envie este arquivo .zip como está (não precisa descompactar).\r\n\r\nloja.db = pedidos, clientes, produtos, fiado, cupons e configurações.\r\nuploads/ = fotos e vídeos das bolsas.\r\netiquetas/ = PDFs das etiquetas de envio.\r\n`) },
-        { name: 'loja.db', file: tmp }, ...list(UPLOADS, 'uploads'), ...list(LABELS, 'etiquetas')];
+      const entries = [{ name: 'LEIA-ME.txt', data: Buffer.from(`Backup da loja ${getCfg().name} feito em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.\r\n\r\nPara restaurar: painel > Configurações > Backup > Restaurar backup, e envie este arquivo .zip como está (não precisa descompactar).\r\n\r\nloja.db = pedidos, clientes, produtos, fiado, cupons e configurações.\r\nuploads/ = fotos e vídeos das bolsas.\r\netiquetas/ = PDFs das etiquetas de envio.\r\nchat/ = fotos e PDFs mandados no chat.\r\n`) },
+        { name: 'loja.db', file: tmp }, ...list(UPLOADS, 'uploads'), ...list(LABELS, 'etiquetas'), ...list(CHATF, 'chat')];
       res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="novare-backup-${brToday()}.zip"`, 'Cache-Control': 'no-store' });
       await zipTo(res, entries);
       res.end();
@@ -1137,7 +1253,7 @@ const routes = {
       await bodyToFile(req, up, 3 * 1024 ** 3);
       const fd = fs.openSync(up, 'r'), head = Buffer.alloc(16); fs.readSync(fd, head, 0, 16, 0); fs.closeSync(fd);
       fs.rmSync(RESTORE, { recursive: true, force: true }); fs.mkdirSync(RESTORE, { recursive: true });
-      let files = { uploads: 0, etiquetas: 0 };
+      let files = { uploads: 0, etiquetas: 0, chat: 0 };
       if (head[0] === 0x1f && head[1] === 0x8b) { // .db.gz (e-mail ou painel NOVARE)
         await new Promise((ok, fail) => fs.createReadStream(up).pipe(zlib.createGunzip()).on('error', () => fail(new HttpError(400, 'Arquivo .gz corrompido')))
           .pipe(fs.createWriteStream(path.join(RESTORE, 'loja.db'))).on('finish', ok).on('error', fail));
@@ -1292,10 +1408,10 @@ function unzipBackup(file, dest) {
     }
     const useful = ents.filter(e => !e.name.startsWith('__MACOSX/') && !e.name.endsWith('/'));
     const db0 = useful.find(e => e.name === 'loja.db' || /^[^/]+\/loja\.db$/.test(e.name)); if (!db0) bad('Esse .zip não tem o loja.db. Envie o backup completo baixado pelo painel.');
-    const pre = db0.name.slice(0, -'loja.db'.length), count = { uploads: 0, etiquetas: 0 };
+    const pre = db0.name.slice(0, -'loja.db'.length), count = { uploads: 0, etiquetas: 0, chat: 0 };
     for (const e of useful) {
       if (!e.name.startsWith(pre)) continue;
-      const rel = e.name.slice(pre.length), m = /^(?:(uploads|etiquetas)\/)?([\w.-]+)$/.exec(rel);
+      const rel = e.name.slice(pre.length), m = /^(?:(uploads|etiquetas|chat)\/)?([\w.-]+)$/.exec(rel);
       if (!m || (!m[1] && rel !== 'loja.db')) continue; // ignora o LEIA-ME e qualquer outra coisa
       const lh = Buffer.alloc(30); fs.readSync(fd, lh, 0, 30, e.lo);
       const raw = Buffer.alloc(e.csize); fs.readSync(fd, raw, 0, e.csize, e.lo + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28));
@@ -1516,6 +1632,9 @@ http.createServer(async (req, res) => {
   if (!STORAGE_OK) console.warn('ATENÇÃO: rodando no Railway SEM volume. Pedidos, produtos, fotos, clientes e configurações serão apagados no próximo deploy. Anexe um volume ao serviço.');
   cleanUploads();
   cleanLabels();
+  // Chat: apaga arquivos enviados que não foram para nenhuma mensagem (mais de 1 dia).
+  try { for (const f of fs.readdirSync(CHATF)) { const full = path.join(CHATF, f);
+    if (Date.now() - fs.statSync(full).mtimeMs > 864e5 && !db.prepare('SELECT 1 FROM chat_msgs WHERE file=?').get(f)) fs.rmSync(full, { force: true }); } } catch {}
   weeklyCharge(); setInterval(weeklyCharge, 60e3);
   console.log(BACKUP_ON ? `Backup automático: ligado (para ${PAINEL_URL})` : 'Backup automático: desligado (defina PAINEL_URL e PAINEL_TOKEN para ligar)');
   setInterval(panelBackup, 5 * 60e3); setTimeout(panelBackup, 60e3);

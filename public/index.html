@@ -177,6 +177,7 @@
 <script src="/common.js"></script>
 <script src="/pix.js"></script>
 <script src="/qr.js"></script>
+<script src="/chat.js"></script>
 <script>
 {
 let store=null,stage='cart',lastOrder=null,sending=false,curImg=0,lastJ='',account=null,qty=1;
@@ -237,6 +238,7 @@ function renderBrand(){
   $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Retirada ou envio com a sua etiqueta';
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
   $('cartBtn').hidden=!logged();
+  if(window.chatInit)chatInit(logged());
   for(const o of document.querySelectorAll('#sort .pr')){o.disabled=!logged();o.textContent=o.value==='asc'?'Menor preço':'Maior preço';if(!logged())o.textContent+=' (entre para usar)'}
   if(!logged()&&/asc|desc/.test($('sort').value))$('sort').value='pos';
 }
@@ -459,8 +461,8 @@ async function renderConta(){
     ${late.length?`<div class="warn" style="margin:0">Seu fiado está <b>bloqueado</b>: ${brl(late.reduce((a,o)=>a+o.due_cents,0))} venceu. Pague para liberar; enquanto isso, as compras são no PIX.</div>`:''}
     <ul>${fo.map(o=>`<li><span>Pedido ${esc(num(o.code))} · ${d(o.created_at)}<span class="small"> · ${o.items.map(i=>`${i.qty}x ${esc(i.name)}`).join(', ')} · ${when(o)}</span></span><b>${brl(o.due_cents)}${o.paid_cents?`<span class="small" style="display:block;font-weight:400">pago ${brl(o.paid_cents)} de ${brl(o.total_cents)}</span>`:''}</b></li>`).join('')}</ul>
     <div class="small">${account.me.cycle==='mensal'?'Seu fiado fecha no último dia do mês. A cobrança sai na primeira quarta depois, às 8h, e vence na segunda seguinte.':'A semana vai de sábado a sexta. A cobrança sai na quarta seguinte às 8h e vence na segunda depois.'}</div>
-    ${code?`<div><b>Pagar ${brl(pay)}${chargedT&&chargedT<ft?' (o que já foi cobrado)':''} por PIX:</b></div>${pixQr(code)}<div class="bar"><input readonly value="${esc(code)}" aria-label="PIX copia e cola"><button data-copy="${esc(code)}">Copiar PIX</button></div><div class="small">Depois de pagar, mande o comprovante para a loja.</div>`:''}
-    ${fwa?`<a class="small" href="https://wa.me/${waNum(fwa)}?text=${encodeURIComponent(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}" target="_blank" rel="noopener">Falar com a loja sobre o fiado</a>`:''}</section>`:'';
+    ${code?`<div><b>Pagar ${brl(pay)}${chargedT&&chargedT<ft?' (o que já foi cobrado)':''} por PIX:</b></div>${pixQr(code)}<div class="bar"><input readonly value="${esc(code)}" aria-label="PIX copia e cola"><button data-copy="${esc(code)}">Copiar PIX</button></div><div class="small">Depois de pagar, mande o comprovante pelo chat.</div><button type="button" class="ghost" data-chatproof="">📎 Enviar comprovante no chat</button>`:''}
+    <button type="button" class="ghost" data-chattext="${esc(`Oi! Quero acertar meu fiado de ${brl(ft)} (pedidos ${fo.map(o=>num(o.code)).join(', ')}).`)}">Falar com a loja sobre o fiado</button></section>`:'';
   // Histórico dos pagamentos do fiado (o que a loja já registrou), do mais recente para o mais antigo.
   const ph=account.pay_history||[],dt=t=>new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',',' às');
   $('myPays').innerHTML=ph.length?`<section class="fiadobox payhist"><div class="lbl">Histórico de pagamentos do fiado</div>
@@ -477,8 +479,8 @@ async function renderConta(){
      <div><b>Total ${brl(o.total_cents)}</b></div>
      ${etq?'<div class="small">Entrega: envio com a etiqueta que você anexou'+(o.ship_cents?` (+ ${brl(o.ship_cents)})`:'')+(o.ship_by&&!['Enviado','Cancelado'].includes(o.status)?` · postagem prevista <b>${esc(shipLabel(o.ship_by,store.cfg.today))}</b>`:'')+'</div>'+(o.label_printed_at&&o.status!=='Cancelado'?`<div class="pill ok" style="justify-self:start">✓ Etiqueta impressa ${esc(printedAt(o.label_printed_at))}</div>`:''):['Pago','Pronto para retirada'].includes(o.status)?pickupHtml(account.pickup):''}
      ${o.tracking?`<div>Rastreio: <b>${esc(o.tracking)}</b> <button class="mini" data-copy="${esc(o.tracking)}">Copiar</button></div>`:''}
-     ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix&&o.due_cents>0?(c=>`<div class="ok"><div>PIX copia e cola de ${brl(o.due_cents)}. Pague e envie o comprovante com o código do pedido.</div>${pixQr(c)}<div class="bar"><input readonly value="${esc(c)}" aria-label="PIX copia e cola"><button data-copy="${esc(c)}">Copiar PIX</button></div></div>`)(pixCode({key:account.pix,name:account.pix_name||store.cfg.name,city:account.pix_city,cents:o.due_cents,txid:'PED'+o.code})):''}
-     ${wa?`<a class="small" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent('Oi! Sobre o meu pedido '+num(o.code))}" target="_blank" rel="noopener">Falar com a loja sobre este pedido</a>`:''}
+     ${o.status==='Aguardando pagamento'&&o.pay==='PIX'&&account.pix&&o.due_cents>0?(c=>`<div class="ok"><div>PIX copia e cola de ${brl(o.due_cents)}. Pague e envie o comprovante com o código do pedido.</div>${pixQr(c)}<div class="bar"><input readonly value="${esc(c)}" aria-label="PIX copia e cola"><button data-copy="${esc(c)}">Copiar PIX</button></div><button type="button" class="ghost" data-chatproof="${esc(o.code)}">📎 Enviar comprovante no chat</button></div>`)(pixCode({key:account.pix,name:account.pix_name||store.cfg.name,city:account.pix_city,cents:o.due_cents,txid:'PED'+o.code})):''}
+     <button type="button" class="linkbtn small" data-chatabout="${esc(o.code)}">Falar com a loja sobre este pedido</button>
     </article>`}).join(''):'<p>Você ainda não fez pedidos. <a href="/">Ver as bolsas</a></p>';
 }
 $('fMe').addEventListener('submit',async e=>{
@@ -551,9 +553,10 @@ function renderCart(){
     const o=lastOrder,wa=(o.whatsapp||'').replace(/\D/g,'');
     b.innerHTML=`<div class="ok"><div>Pedido confirmado</div><div class="code">Pedido ${esc(num(o.code))}</div><div>Total: <b>${brl(o.total_cents)}</b></div>
     ${o.pay==='Fiado'?'<div>Pedido no <b>fiado</b>. O pagamento fica em aberto e você acerta direto com a loja.</div>'
-      :o.pix_code?`<div>Pague com o PIX abaixo (já vem com o valor de ${brl(o.total_cents)}) e envie o comprovante com o código do pedido.</div>${pixQr(o.pix_code)}<input id="pixKey" readonly value="${esc(o.pix_code)}" aria-label="PIX copia e cola"><button data-copy="${esc(o.pix_code)}">Copiar PIX</button>`:'<div>Chame a loja no WhatsApp para receber a chave PIX.</div>'}
-    ${wa?`<a class="btn" href="https://wa.me/${waNum(wa)}?text=${encodeURIComponent(orderMsg(o))}" target="_blank" rel="noopener">Enviar pedido para a loja</a>`:''}
-    ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b>'+(o.ship_by?`<div>Postagem prevista: <b>${esc(shipLabel(o.ship_by,o.today))}</b></div>`:'')+'<div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo WhatsApp quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo WhatsApp quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
+      :o.pix_code?`<div>Pague com o PIX abaixo (já vem com o valor de ${brl(o.total_cents)}) e envie o comprovante com o código do pedido.</div>${pixQr(o.pix_code)}<input id="pixKey" readonly value="${esc(o.pix_code)}" aria-label="PIX copia e cola"><button data-copy="${esc(o.pix_code)}">Copiar PIX</button>`:'<div>Chame a loja no chat para receber a chave PIX.</div>'}
+    <button type="button" class="btn" data-chatorder="${esc(o.code)}">Enviar pedido para a loja</button>
+    ${o.pay==='PIX'?`<button type="button" class="ghost" data-chatproof="${esc(o.code)}">📎 Enviar comprovante no chat</button>`:''}
+    ${o.delivery==='etiqueta'?'<div class="pickup"><b>Envio com a sua etiqueta</b>'+(o.ship_by?`<div>Postagem prevista: <b>${esc(shipLabel(o.ship_by,o.today))}</b></div>`:'')+'<div>A gente imprime a etiqueta que você anexou, cola no pacote e posta. Avisamos pelo chat quando for enviado.</div></div>':pickupHtml(o.pickup)+'<div class="small">Avisamos pelo chat quando estiver pronto para retirar.</div>'}<div class="small">Acompanhe em “Minha conta”.</div></div>
     <a class="btn" href="/conta">Ver meus pedidos</a><button class="ghost" id="keepShop">Continuar na loja</button>`;
     return;
   }
@@ -603,6 +606,13 @@ document.addEventListener('click',e=>{
   const z=e.target.closest('[data-zoom]');if(z){openLb(+z.dataset.zoom);return}
   const t=e.target.closest('button');if(!t)return;
   if(t.dataset.kit){runKit(t.dataset.kit);return}
+  // Chat com a loja (no lugar do WhatsApp)
+  if(t.dataset.chatorder!==undefined){const o=lastOrder&&lastOrder.code===t.dataset.chatorder?lastOrder:null;
+    if(!o){openChat({order:t.dataset.chatorder});return}
+    openChat().then(()=>chatSendText(orderMsg(o),o.code)).then(ok=>{if(ok){t.textContent='Pedido enviado no chat ✓';t.disabled=true}});return}
+  if(t.dataset.chatproof!==undefined){openChat({order:t.dataset.chatproof,text:'Segue o comprovante do PIX.',attach:true});return}
+  if(t.dataset.chatabout!==undefined){openChat({order:t.dataset.chatabout,text:''});return}
+  if(t.dataset.chattext!==undefined){openChat({order:'',text:t.dataset.chattext});return}
   if(t.dataset.copy!==undefined){navigator.clipboard.writeText(t.dataset.copy).then(()=>toast('Copiado'),()=>toast('Não consegui copiar. Selecione e copie.'));return}
   if(t.dataset.img!==undefined){goImg(+t.dataset.img);return}
   if(t.dataset.size){

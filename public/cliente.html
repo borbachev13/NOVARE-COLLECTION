@@ -28,7 +28,7 @@
   <div id="app" hidden>
     <div class="bar" style="justify-content:space-between;align-items:center">
       <div><h1 class="code" id="title" style="font-size:clamp(34px,5vw,50px)"></h1><div class="small" id="since"></div></div>
-      <div class="bar"><a class="btn" id="saleBtn">Nova venda</a><a class="btn ghost" id="chatBtn" target="_blank" rel="noopener">Abrir WhatsApp</a></div>
+      <div class="bar"><a class="btn" id="saleBtn">Nova venda</a><a class="btn" id="siteChatBtn">Abrir chat</a><a class="btn ghost" id="chatBtn" target="_blank" rel="noopener">Abrir WhatsApp</a></div>
     </div>
     <div class="cstats" id="stats"></div>
     <div class="od" style="margin-top:20px">
@@ -82,6 +82,7 @@ function render(fill=true){
   $('since').textContent=`Cliente desde ${new Date(C.created_at).toLocaleDateString('pt-BR')}`;
   const wa=waOf(C);
   $('saleBtn').href=`/painel/venda?cliente=${C.id}`;
+  $('siteChatBtn').href=`/painel#chat-${C.id}`;
   $('chatBtn').hidden=!wa;if(wa)$('chatBtn').href=`https://wa.me/${wa}`;
   $('fiadoBtn').href=`/painel/fiado?id=${C.id}`;
   const os=S.orders.filter(o=>o.customer_id===C.id).sort((a,b)=>b.created_at-a.created_at);
