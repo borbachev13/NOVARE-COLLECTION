@@ -566,7 +566,7 @@ const routes = {
   'GET /api/store': req => {
     const c = getCfg(), me = getCustomer(req);
     return {
-      cfg: { name: c.name, drop: c.drop, date: c.date, whatsapp: c.whatsapp, pickup: c.pickup, label_fee: me?.free_label ? 0 : +c.label_fee || 0, label_free: !!me?.free_label, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
+      cfg: { name: c.name, drop: c.drop, date: c.date, pickup: c.pickup, label_fee: me?.free_label ? 0 : +c.label_fee || 0, label_free: !!me?.free_label, ship_cutoff: c.ship_cutoff || '13:15', ship_next: shipDateFor(Date.now(), c.ship_cutoff), today: brToday(), open: dropOpen(c) },
       me: me ? (() => { const st = me.fiado ? fiadoState(me.id) : null, blocked = !!(st && st.overdue_cents);
         return { name: me.name, cycle: me.cycle || 'semanal', fiado: !!me.fiado && !blocked, fiado_block: blocked ? { cents: st.overdue_cents, due: st.overdue_since } : null }; })() : null,
       categories: getCategories(), products: getProducts({ withPrice: !!me }),
@@ -589,7 +589,7 @@ const routes = {
       const delivery = b.delivery === 'etiqueta' ? 'etiqueta' : 'retirada';
       const { code, total, subtotal, discount, ship, coupon, lines } = createOrder(me, items.map(i => ({ id: i?.id, size: i?.size, qty: i?.qty })), { pay, coupon: normCoupon(b.coupon), delivery, labelId: b.label_id });
       // Os itens (com SKU) voltam só para quem acabou de comprar, para montar a mensagem à loja.
-      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, ship_by: delivery === 'etiqueta' ? shipDateFor(Date.now()) : '', today: brToday(), coupon, pay, pix: cfg.pix, pix_code: pay === 'PIX' && cfg.pix ? pixCode({ key: cfg.pix, name: cfg.pix_name || cfg.name, city: cfg.pix_city, cents: total, txid: `PED${code}` }) : '', whatsapp: cfg.whatsapp, pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
+      return { code, total_cents: total, subtotal_cents: subtotal, discount_cents: discount, ship_cents: ship, delivery, ship_by: delivery === 'etiqueta' ? shipDateFor(Date.now()) : '', today: brToday(), coupon, pay, pix: cfg.pix, pix_code: pay === 'PIX' && cfg.pix ? pixCode({ key: cfg.pix, name: cfg.pix_name || cfg.name, city: cfg.pix_city, cents: total, txid: `PED${code}` }) : '', pickup: cfg.pickup, items: lines.map(l => ({ name: l.name, size: l.size, sku: l.sku, qty: l.qty, price_cents: l.price_cents })) };
     });
   },
 
@@ -684,7 +684,7 @@ const routes = {
       }
     }
     const cfg = getCfg();
-    return { ok: true, whatsapp: cfg.whatsapp, mail: MAIL_ON }; // mesma resposta exista ou não a conta
+    return { ok: true, mail: MAIL_ON }; // mesma resposta exista ou não a conta (o WhatsApp da loja não vai para o cliente)
   },
 
   // Link de nova senha: o cliente escolhe a própria senha (vale 24 h e uma vez só).
@@ -729,7 +729,7 @@ const routes = {
       } else pay_history.push({ at: r.created_at, cents: r.amount_cents, orders: [item] });
     }
     pay_history.reverse(); // mais recente primeiro
-    return { pay_history, me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, sku, ...i }) => i) })), pix: cfg.pix, pix_name: cfg.pix_name, pix_city: cfg.pix_city, whatsapp: cfg.whatsapp, pickup: cfg.pickup, today: brToday() };
+    return { pay_history, me: publicCustomer(me), orders: getOrders('WHERE customer_id=?', me.id).map(({ customer_id, ...o }) => ({ ...o, items: o.items.map(({ cost_cents, sku, ...i }) => i) })), pix: cfg.pix, pix_name: cfg.pix_name, pix_city: cfg.pix_city, pickup: cfg.pickup, today: brToday() };
   },
   'PUT /api/conta': async (req, res) => {
     const me = getCustomer(req);
@@ -1364,7 +1364,7 @@ async function sendChargeMail(c, st) {
     <p style="font-size:18px;margin:18px 0 4px"><b>Total a pagar: ${brl(total)}</b></p>
     <p style="font-size:14px;margin:0 0 18px">Vencimento: <b>${dBR(due)}</b>. Depois disso, o fiado fica bloqueado até o pagamento.</p>
     ${pix ? `<p style="font-size:14px;margin:0 0 6px"><b>PIX copia e cola</b> (já com o valor):</p><p style="font-family:monospace;font-size:12px;word-break:break-all;background:#fff;border:1px solid #e2d3bb;padding:10px">${pix}</p>` : ''}
-    <p style="font-size:13px;color:#6c5e52;line-height:1.6">Depois de pagar, mande o comprovante para a loja pelo WhatsApp${cfg.whatsapp ? ` (${escAttr(cfg.whatsapp)})` : ''}.</p></div>`;
+    <p style="font-size:13px;color:#6c5e52;line-height:1.6">Depois de pagar, mande o comprovante pelo chat do site${CANONICAL_HOST ? `: <a href="https://${CANONICAL_HOST}/conta" style="color:#94692c">${CANONICAL_HOST}/conta</a>` : ''}.</p></div>`;
   const text = `Oi! Seu fiado na ${cfg.name}: ${brl(total)}, vencimento ${dBR(due)}.\n${charged.map(o => `Pedido #${o.code}: ${brl(o.due_cents)}`).join('\n')}${pix ? `\n\nPIX copia e cola:\n${pix}` : ''}`;
   const r = await fetch(RESEND_API_URL, { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: MAIL_FROM, to: [c.email], subject: `Seu fiado ${per} · ${brl(total)} · vence ${dBR(due)}`, html, text }) });

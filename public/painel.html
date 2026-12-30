@@ -158,7 +158,7 @@
           <label>Chave PIX<input id="cPix" maxlength="120" placeholder="E-mail, CPF/CNPJ, +5511999990000 ou chave aleatória"></label>
           <label>Nome do recebedor do PIX<input id="cPixName" maxlength="60" placeholder="Como aparece no banco"></label>
           <label>Cidade do recebedor do PIX<input id="cPixCity" maxlength="40" placeholder="Ex.: São Paulo"></label>
-          <label>WhatsApp da loja<input id="cWa" inputmode="tel" maxlength="30"></label>
+          <label>WhatsApp da loja (só para você; não aparece para os revendedores)<input id="cWa" inputmode="tel" maxlength="30"></label>
         </div>
         <div class="cfg" style="margin-top:14px"><label>Taxa do envio com etiqueta, por bolsa (R$)<input id="cFee" inputmode="decimal" placeholder="0,50"></label>
         <label>Horário de corte da postagem (seg a sex)<input id="cCut" type="time" value="13:15"></label></div>
@@ -278,7 +278,7 @@ function renderHome(){
   const resets=S.customers.filter(c=>c.reset_at);if(resets.length)todo.push(['',`${resets.length} ${resets.length===1?'pedido':'pedidos'} de nova senha`,resets.map(c=>c.name.split(' ')[0]).slice(0,3).join(', ')+'. Mande o link pelo WhatsApp.','clientes']);
   const low=[];S.products.filter(p=>p.active).forEach(p=>p.stock.forEach(s=>{if(!s.unlimited&&s.qty<=2)low.push({p,s})}));
   if(low.length)todo.push(['',`${low.length} ${low.length===1?'item com estoque baixo':'itens com estoque baixo'}`,low.slice(0,4).map(({p,s})=>`${p.name}${['U','Único'].includes(s.size)?'':' ('+s.size+')'}: ${s.qty}`).join(' · ')+(low.length>4?' …':''),'produtos']);
-  const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade do PIX',!S.cfg.whatsapp&&'WhatsApp da loja'].filter(Boolean);
+  const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade do PIX'].filter(Boolean);
   if(miss.length)todo.push(['',`Falta preencher: ${miss.join(', ')}`,'Sem isso o PIX copia e cola e o QR Code não saem certos.','config']);
   $('hiTodo').innerHTML=todo.length?todo.map(([k,t,d,go])=>`<button type="button" class="hitodo ${k}" data-go="${go}"><span><b>${esc(t)}</b><small>${esc(d)}</small></span><span aria-hidden="true">›</span></button>`).join('')
     :'<p class="hiok">Tudo em dia! Nada pendente agora.</p>';

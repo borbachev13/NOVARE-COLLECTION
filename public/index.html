@@ -235,7 +235,7 @@ async function load(){
 function renderBrand(){
   const c=store.cfg;$('logo').textContent=c.name;$('footName').textContent=c.name;
   $('dropTitle').textContent=c.drop;{const n=c.drop.replace(/^drop\s*/i,'').toUpperCase();$('heroNum').textContent=n==='NOVARE'?'':n} // o desenho já diz NOVARE
-  $('footInfo').textContent=(c.whatsapp?'WhatsApp '+c.whatsapp+' · ':'')+'Pagamento via PIX · Retirada ou envio com a sua etiqueta';
+  $('footInfo').textContent='Pagamento via PIX · Retirada ou envio com a sua etiqueta'+(logged()?' · Fale com a loja pelo chat':'');
   const b=$('acctBtn');b.textContent=logged()?(innerWidth<480?'Conta':'Minha conta'):'Entrar';b.href=logged()?'/conta':loginLink();
   $('cartBtn').hidden=!logged();
   if(window.chatInit)chatInit(logged());
@@ -410,11 +410,10 @@ $('fForgot').addEventListener('submit',async e=>{
   $('fgBtn').disabled=true;
   try{
     const r=await api('/api/conta/esqueci',{method:'POST',body:{login}});
-    const w=String(r.whatsapp||'').replace(/\D/g,'');
     $('fgOk').innerHTML=(r.mail
-      ?`<div><b>Pronto!</b> Se houver uma conta com esse e-mail ou WhatsApp, enviamos agora um link para o <b>e-mail da conta</b>. Abra e escolha a nova senha (confira também o spam). Se a sua conta não tem e-mail, a loja vai te mandar o link pelo WhatsApp.</div>`
-      :`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar pelo WhatsApp um link para você criar a nova senha.</div>`)
-      +(w?`<a class="btn ghost" href="https://wa.me/${waNum(w)}?text=${encodeURIComponent('Oi! Esqueci minha senha da loja. Meu e-mail/WhatsApp da conta é: '+login)}" target="_blank" rel="noopener">Avisar a loja no WhatsApp</a>`:'');
+      ?`<div><b>Pronto!</b> Se houver uma conta com esse e-mail ou WhatsApp, enviamos agora um link para o <b>e-mail da conta</b>. Abra e escolha a nova senha (confira também o spam). Se a sua conta não tem e-mail, a loja vai te mandar o link.</div>`
+      :`<div><b>Pedido enviado.</b> Se houver uma conta com esse e-mail ou WhatsApp, a loja vai te mandar um link para você criar a nova senha.</div>`)
+      ;
     $('fgOk').hidden=false;
   }catch(err){$('fgErr').textContent=err.message}
   finally{$('fgBtn').disabled=false}
@@ -451,7 +450,6 @@ async function renderConta(){
   // Resumo do fiado: o que está em aberto, o total e a chave PIX.
   const fo=account.orders.filter(o=>o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado').sort((a,b)=>a.created_at-b.created_at);
   const ft=fo.reduce((a,o)=>a+o.due_cents,0),d=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
-  const fwa=(account.whatsapp||'').replace(/\D/g,'');
   // Fiado: o que já foi cobrado (com vencimento), o que entra na próxima cobrança e o PIX copia e cola do valor cobrado.
   const dd=x=>x?x.split('-').reverse().slice(0,2).join('/'):'';
   const charged=fo.filter(o=>o.fiado?.charged),chargedT=charged.reduce((a,o)=>a+o.due_cents,0),late=fo.filter(o=>o.fiado?.overdue);
@@ -572,7 +570,7 @@ function renderCart(){
   b.innerHTML=`${t}<form id="checkout" style="display:grid;gap:12px" novalidate>
    <div><div class="lbl">Entrega</div><div class="radio"><label><input type="radio" name="dlv" value="retirada" ${delivery==='retirada'?'checked':''}> Retirada (grátis)</label><label><input type="radio" name="dlv" value="etiqueta" ${delivery==='etiqueta'?'checked':''}> Envio com etiqueta${store.cfg.label_fee?` (+ ${brl(store.cfg.label_fee)} por bolsa)`:store.cfg.label_free?' (sem custo para você)':''}</label></div></div>
    <div id="dlvRet" ${delivery==='retirada'?'':'hidden'}>${pickupHtml(store.cfg.pickup)||'<div class="pickup"><b>Retirada</b><div>Combine a retirada com a loja.</div></div>'}
-     <p class="small">Avisamos pelo WhatsApp quando o pedido estiver pronto para retirar.</p></div>
+     <p class="small">Avisamos pelo chat quando o pedido estiver pronto para retirar.</p></div>
    <div id="dlvEtq" class="pickup" ${delivery==='etiqueta'?'':'hidden'}><b>Envio com a sua etiqueta</b>
      <div class="small"><b>Pedidos até ${esc(store.cfg.ship_cutoff||'13:15')}, de segunda a sexta, são postados no mesmo dia.</b> Fechando agora: postagem prevista <b>${esc(shipLabel(store.cfg.ship_next,store.cfg.today))}</b>.</div>
      <div class="small">Gere a etiqueta de envio (Correios, Shopee, Mercado Envios…) com o seu endereço e anexe o PDF aqui. A gente imprime, cola no pacote e posta.${store.cfg.label_fee?` Taxa de ${brl(store.cfg.label_fee)} por bolsa.`:''}</div>
