@@ -735,3 +735,24 @@ p.pill.ok{justify-self:start;margin:0}
 .pcq{margin:10px;width:calc(100% - 20px)}
 .pclist{flex:1;overflow-y:auto}
 .pcdel{background:none;border:0;min-height:0;padding:0;color:#f0b3a6;text-decoration:underline;font:inherit;cursor:pointer}
+/* cartões do chat (pedido / bolsa) */
+.chatcard{display:flex;gap:10px;align-items:flex-start;min-width:220px;max-width:300px;padding:8px;border-radius:10px;background:rgba(255,255,255,.7);border:1px solid var(--line);color:inherit;text-decoration:none}
+.msg.them .chatcard{background:#f7f1e7}
+.chatcard>img,.chatcard>.ccic{flex:none;width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--line);display:grid;place-items:center;font-size:24px}
+.chatcard>span{display:grid;gap:2px;min-width:0;flex:1}
+.chatcard small{font-size:12px;opacity:.8;line-height:1.3}
+.ccfoot{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:2px}
+.ccfoot .pill{font-size:11px;padding:1px 8px}
+.chatcard:hover{border-color:var(--gold,#c49a58)}
+.chatref{display:flex;align-items:center;gap:8px}.chatref img{width:36px;height:36px;border-radius:6px;object-fit:cover}.chatref span{flex:1}
+.chatpick{max-height:46%;overflow-y:auto;padding:8px 10px;border-top:1px solid var(--line);background:var(--ivory,#fffdf9);display:grid;gap:6px}
+.chatpick[hidden]{display:none}
+.pickord{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;background:#fff;color:inherit;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:0;font-weight:400}
+.pickord>span{display:grid;gap:2px;min-width:0}.pickord>span:last-child{text-align:right;flex:none}
+.pickord small{font-size:12px;opacity:.75;overflow:hidden;text-overflow:ellipsis}
+.pickord:hover{border-color:var(--gold,#c49a58)}
+.chatcard small{justify-self:start;text-align:left}
+.ccfoot b{white-space:nowrap}
+.ccfoot .pill{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media(max-width:700px){.chatform .chatclip{min-width:40px;min-height:40px;font-size:18px}.chatform{gap:6px}}
+.chatcard{padding-right:12px}

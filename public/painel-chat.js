@@ -88,7 +88,7 @@
     for (const m of msgs) {
       const d = day(m.at); if (d !== ld) { h += `<div class="chatday"><span>${d}</span></div>`; ld = d; }
       const mine = m.mine_admin, f = m.file, u = f ? '/api/admin/chat/arquivo?f=' + encodeURIComponent(f.id) : '';
-      h += `<div class="msg ${mine ? 'me' : 'them'}">${m.order_code ? `<a class="chatchip" href="/painel/pedido?code=${encodeURIComponent(m.order_code)}">Pedido ${esc(num(m.order_code))}</a>` : ''}${f ? (f.kind === 'img' ? `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc(f.name || 'foto')}" loading="lazy"></a>` : `<a class="chatpdf" href="${u}">📎 ${esc(f.name || 'arquivo.pdf')}</a>`) : ''}${m.body ? `<div>${fmt(m.body)}</div>` : ''}<small>${hm(m.at)}${mine ? ` <span class="tick ${m.id <= seen ? 'seen' : ''}">${m.id <= seen ? '✓✓' : '✓'}</span>` : ''}</small></div>`;
+      h += `<div class="msg ${mine ? 'me' : 'them'}">${chatCards(m, true)}${f ? (f.kind === 'img' ? `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${esc(f.name || 'foto')}" loading="lazy"></a>` : `<a class="chatpdf" href="${u}">📎 ${esc(f.name || 'arquivo.pdf')}</a>`) : ''}${m.body ? `<div>${fmt(m.body)}</div>` : ''}<small>${hm(m.at)}${mine ? ` <span class="tick ${m.id <= seen ? 'seen' : ''}">${m.id <= seen ? '✓✓' : '✓'}</span>` : ''}</small></div>`;
     }
     box.innerHTML = h; if (scroll || near) box.scrollTop = box.scrollHeight;
   }

@@ -238,3 +238,15 @@ async function chatDelete(c){
   try{await api('/api/admin/chat',{method:'DELETE',body:{id:c.id}});toast('Conversa excluída');document.dispatchEvent(new CustomEvent('novare:chatdel',{detail:c.id}));return true}
   catch(e){toast(e.message);return false}
 }
+
+/* Cartões do chat (estilo Shopee): pedido ou bolsa mandados na conversa. admin=true leva para o painel. */
+function chatCards(m,admin){
+  let h='';const o=m.order,p=m.product;
+  if(o){const ph=o.img?`<img src="${esc(thumb(o.img))}" alt="" loading="lazy">`:'<span class="ccic">📦</span>';
+    h+=`<a class="chatcard" href="${admin?'/painel/pedido?code='+encodeURIComponent(o.code):'/conta'}">${ph}<span><b>Pedido ${esc(num(o.code))}</b><small>${esc(o.items)}</small>
+      <small>${new Date(o.at).toLocaleDateString('pt-BR')} · ${o.bags} ${o.bags===1?'bolsa':'bolsas'} · ${esc(o.pay)}${o.delivery==='etiqueta'?' · etiqueta':''}</small><span class="ccfoot"><span class="pill">${esc(o.status)}</span><b>${brl(o.total_cents)}</b></span></span></a>`}
+  else if(m.order_code)h+=`<span class="chatchip">Pedido ${esc(num(m.order_code))} (excluído)</span>`;
+  if(p){const ph=p.img?`<img src="${esc(thumb(p.img))}" alt="" loading="lazy">`:'<span class="ccic">🛍️</span>';
+    h+=`<a class="chatcard" href="${admin?'/painel/produto?id='+p.id:'/bolsa/'+p.id}">${ph}<span><b>${esc(p.name)}</b><small>${p.active?'Bolsa da loja':'Fora da loja agora'}</small><span class="ccfoot"><span></span><b>${brl(p.price_cents)}</b></span></span></a>`}
+  return h;
+}

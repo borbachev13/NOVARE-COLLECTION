@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS notifs(
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   add('customers', 'free_label', 'INTEGER NOT NULL DEFAULT 0'); // cliente que não paga a taxa do envio com etiqueta
   add('push_subs', 'last_at', 'INTEGER NOT NULL DEFAULT 0');     // último envio para o aparelho
+  add('chat_msgs', 'product_id', 'INTEGER NOT NULL DEFAULT 0');  // bolsa mandada no chat ("Perguntar no chat")
   add('push_subs', 'last_status', "TEXT NOT NULL DEFAULT ''");   // resposta do serviço de push (ex.: 201, 403 BadJwtToken)
   add('customers', 'cycle', "TEXT NOT NULL DEFAULT 'semanal'"); // fechamento do fiado: semanal ou mensal
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
@@ -506,8 +507,22 @@ function pushNotif(id) {
 /* ---------- chat do site (revendedor ⇄ loja) ---------- */
 const CHAT_FILE_RE = /^[a-f0-9]{32}\.(jpg|png|webp|pdf)$/;
 const chatFlood = new Map(); // no máximo 40 mensagens por minuto por revendedor
+// Cartões do chat (estilo Shopee): o pedido ou a bolsa aparecem com foto, itens, status e valor.
+function chatOrderCard(code) {
+  const o = db.prepare('SELECT code,created_at,status,pay,total_cents,paid,delivery FROM orders WHERE code=?').get(code); if (!o) return null;
+  const its = db.prepare('SELECT product_id,name,size,qty FROM order_items WHERE order_code=?').all(code);
+  const p = its[0] && db.prepare('SELECT images FROM products WHERE id=?').get(its[0].product_id);
+  return { code: o.code, at: o.created_at, status: o.status, pay: o.pay, total_cents: o.total_cents, delivery: o.delivery,
+    bags: its.reduce((a, i) => a + i.qty, 0), items: its.slice(0, 3).map(i => `${i.qty}× ${i.name}${['U', 'Único'].includes(i.size) ? '' : ` (${i.size})`}`).join(', ') + (its.length > 3 ? ` e mais ${its.length - 3}` : ''),
+    img: p ? parseImgs(p.images)[0] || '' : '' };
+}
+function chatProductCard(id) {
+  const p = db.prepare('SELECT id,name,price_cents,images,active FROM products WHERE id=?').get(id); if (!p) return null;
+  return { id: p.id, name: p.name, price_cents: p.price_cents, img: parseImgs(p.images)[0] || '', active: !!p.active };
+}
 function chatMsgOut(m) {
   return { id: m.id, mine_admin: !!m.from_admin, body: m.body, at: m.at, order_code: m.order_code,
+    order: m.order_code ? chatOrderCard(m.order_code) : null, product: m.product_id ? chatProductCard(m.product_id) : null,
     file: m.file ? { id: m.file, name: m.file_name, kind: m.file.endsWith('.pdf') ? 'pdf' : 'img' } : null,
     seen_admin: !!m.seen_admin, seen_customer: !!m.seen_customer };
 }
@@ -525,16 +540,19 @@ async function chatUpload(req, url) {
 function chatPost(customerId, fromAdmin, b) {
   const body = String(b.body ?? '').replace(/\r/g, '').trim().slice(0, 4000), file = String(b.file || '');
   if (file && (!CHAT_FILE_RE.test(file) || !fs.existsSync(path.join(CHATF, file)))) bad('Arquivo não encontrado. Envie de novo.');
-  if (!body && !file) bad('Escreva uma mensagem');
   if (file && db.prepare('SELECT 1 FROM chat_msgs WHERE file=?').get(file)) bad('Esse arquivo já foi enviado');
-  const order = String(b.order_code || '').replace(/\D/g, '').slice(0, 12);
+  const order = String(b.order_code || '').replace(/\D/g, '').slice(0, 12), product = Math.max(0, Math.floor(+b.product_id || 0));
   if (order && !db.prepare('SELECT 1 FROM orders WHERE code=? AND customer_id=?').get(order, customerId)) bad('Pedido não encontrado');
+  if (product && !db.prepare('SELECT 1 FROM products WHERE id=?').get(product)) bad('Bolsa não encontrada');
+  if (!body && !file && !order && !product) bad('Escreva uma mensagem');
   const at = Date.now();
-  const id = Number(db.prepare('INSERT INTO chat_msgs(customer_id,from_admin,body,file,file_name,order_code,at,seen_admin,seen_customer) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run(customerId, fromAdmin ? 1 : 0, body, file, file ? str(b.file_name, 120, false) : '', order, at, fromAdmin ? 1 : 0, fromAdmin ? 0 : 1).lastInsertRowid);
+  const id = Number(db.prepare('INSERT INTO chat_msgs(customer_id,from_admin,body,file,file_name,order_code,product_id,at,seen_admin,seen_customer) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(customerId, fromAdmin ? 1 : 0, body, file, file ? str(b.file_name, 120, false) : '', order, product, at, fromAdmin ? 1 : 0, fromAdmin ? 0 : 1).lastInsertRowid);
   if (!fromAdmin) { // aviso no sininho e no celular: uma notificação por conversa, atualizada a cada mensagem
     const c = db.prepare('SELECT name FROM customers WHERE id=?').get(customerId), title = `Mensagem de ${String(c?.name || 'cliente').split(' ')[0]}`;
-    const text = body ? body.replace(/\*/g, '').slice(0, 140) : file.endsWith('.pdf') ? '📎 Mandou um PDF' : '📷 Mandou uma foto';
+    const pn = product && db.prepare('SELECT name FROM products WHERE id=?').get(product)?.name;
+    const text = (order && !body ? `📦 Mandou o pedido #${order}` : '') + (pn && !body ? `🛍️ Perguntou sobre ${pn}` : '')
+      || (body ? (order ? `[Pedido #${order}] ` : pn ? `[${pn}] ` : '') + body.replace(/\*/g, '').slice(0, 140) : file.endsWith('.pdf') ? '📎 Mandou um PDF' : '📷 Mandou uma foto');
     const old = db.prepare("SELECT id FROM notifs WHERE kind='chat' AND ref=? AND read=0").get(String(customerId));
     if (old) db.prepare('DELETE FROM notifs WHERE id=?').run(old.id);
     notify('chat', customerId, title, text, '', `/painel#chat-${customerId}`);
@@ -808,11 +826,11 @@ const routes = {
   },
   // Chat (loja): lista de conversas, mensagens de uma conversa, responder e arquivos.
   'GET /api/admin/chats': () => {
-    const rows = db.prepare(`SELECT c.id, c.name, c.whatsapp, m.body, m.file, m.from_admin, m.at,
+    const rows = db.prepare(`SELECT c.id, c.name, c.whatsapp, m.body, m.file, m.order_code, m.product_id, m.from_admin, m.at,
         (SELECT COUNT(*) FROM chat_msgs u WHERE u.customer_id=c.id AND u.from_admin=0 AND u.seen_admin=0) unread
       FROM customers c JOIN chat_msgs m ON m.id=(SELECT MAX(id) FROM chat_msgs WHERE customer_id=c.id) ORDER BY m.at DESC`).all();
     return { chats: rows.map(r => ({ id: r.id, name: r.name, whatsapp: r.whatsapp, at: r.at, unread: r.unread, from_admin: !!r.from_admin,
-      last: r.body ? r.body.replace(/\*/g, '').slice(0, 90) : r.file ? (r.file.endsWith('.pdf') ? '📎 PDF' : '📷 Foto') : '' })),
+      last: r.body ? r.body.replace(/\*/g, '').slice(0, 90) : r.file ? (r.file.endsWith('.pdf') ? '📎 PDF' : '📷 Foto') : r.order_code ? `📦 Pedido #${r.order_code}` : r.product_id ? '🛍️ Bolsa' : '' })),
       unread: db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE from_admin=0 AND seen_admin=0').get().n };
   },
   'GET /api/admin/chat': (req, res, url) => {

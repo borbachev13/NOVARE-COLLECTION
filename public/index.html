@@ -283,7 +283,7 @@ function renderProduct(resetImg=true){
   else{
     const max=sel?stockOf(p,sel):0;qty=Math.max(1,Math.min(qty,max||1));
     buy=`${l&&open?`<div><div class="lbl">Quantidade</div><div class="qty big"><button data-q="-1" aria-label="Diminuir quantidade" ${qty<=1?'disabled':''}>−</button><input id="qtyN" class="qtyin" type="number" inputmode="numeric" min="1" ${Number.isFinite(max)&&max>0?`max="${max}"`:''} value="${qty}" aria-label="Quantidade"><button data-q="1" aria-label="Aumentar quantidade" ${!sel||qty>=max?'disabled':''}>+</button></div>${sel&&Number.isFinite(max)&&qty>=max?`<div class="small">Máximo disponível: ${max}</div>`:''}</div>`:''}
-    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?(qty>1?`Adicionar ${qty} ao carrinho`:'Adicionar ao carrinho'):'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}`;
+    <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?(qty>1?`Adicionar ${qty} ao carrinho`:'Adicionar ao carrinho'):'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}${logged()?`<button type="button" class="ghost" data-chatprod="${p.id}">💬 Perguntar no chat</button>`:''}`;
   }
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
    <div class="pd-info"><div><h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="/categoria/${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div>${priceHtml(p,true)}
@@ -611,6 +611,7 @@ document.addEventListener('click',e=>{
   if(t.dataset.chatproof!==undefined){openChat({order:t.dataset.chatproof,text:'Segue o comprovante do PIX.',attach:true});return}
   if(t.dataset.chatabout!==undefined){openChat({order:t.dataset.chatabout,text:''});return}
   if(t.dataset.chattext!==undefined){openChat({order:'',text:t.dataset.chattext});return}
+  if(t.dataset.chatprod){const p=prod(+t.dataset.chatprod);if(p)openChat({product:{id:p.id,name:p.name,img:(p.images||[])[0]||''},text:''});return}
   if(t.dataset.copy!==undefined){navigator.clipboard.writeText(t.dataset.copy).then(()=>toast('Copiado'),()=>toast('Não consegui copiar. Selecione e copie.'));return}
   if(t.dataset.img!==undefined){goImg(+t.dataset.img);return}
   if(t.dataset.size){
