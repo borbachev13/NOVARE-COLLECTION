@@ -141,7 +141,8 @@ CREATE TABLE IF NOT EXISTS notifs(
   add('customers', 'fiado', 'INTEGER NOT NULL DEFAULT 0');   // cliente liberado para comprar fiado
   add('customers', 'free_label', 'INTEGER NOT NULL DEFAULT 0'); // cliente que não paga a taxa do envio com etiqueta
   add('push_subs', 'last_at', 'INTEGER NOT NULL DEFAULT 0');     // último envio para o aparelho
-  add('chat_msgs', 'product_id', 'INTEGER NOT NULL DEFAULT 0');  // bolsa mandada no chat ("Perguntar no chat")
+  add('chat_msgs', 'product_id', 'INTEGER NOT NULL DEFAULT 0');
+  add('push_subs', 'customer_id', 'INTEGER NOT NULL DEFAULT 0');  // 0 = aparelho da loja; senão, do revendedor  // bolsa mandada no chat ("Perguntar no chat")
   add('push_subs', 'last_status', "TEXT NOT NULL DEFAULT ''");   // resposta do serviço de push (ex.: 201, 403 BadJwtToken)
   add('customers', 'cycle', "TEXT NOT NULL DEFAULT 'semanal'"); // fechamento do fiado: semanal ou mensal
   add('customers', 'reset_at', 'INTEGER NOT NULL DEFAULT 0'); // quando pediu "esqueci minha senha" (0 = sem pedido)
@@ -497,9 +498,22 @@ async function pushTo(subs, payload) {
   }));
   return ok;
 }
+function savePushSub(b, customerId) {
+  const s = b.subscription || {}, endpoint = String(s.endpoint || ''), p256dh = String(s.keys?.p256dh || ''), auth = String(s.keys?.auth || '');
+  if (!/^https:\/\/[^\s]{10,900}$/.test(endpoint) || !/^[\w-]{80,100}$/.test(p256dh) || !/^[\w-]{16,30}$/.test(auth)) bad('Inscrição de avisos inválida');
+  db.prepare(`INSERT INTO push_subs(endpoint,p256dh,auth,device,created_at,customer_id) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,device=excluded.device,customer_id=excluded.customer_id`)
+    .run(endpoint, p256dh, auth, str(b.device, 60, false), Date.now(), customerId);
+}
+// Revendedor: aviso no celular quando a loja responde no chat (com o número de não lidas para o ícone).
+function pushCustomer(customerId, text) {
+  const subs = db.prepare('SELECT * FROM push_subs WHERE customer_id=?').all(customerId); if (!subs.length) return;
+  const unread = db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE customer_id=? AND from_admin=1 AND seen_customer=0').get(customerId).n;
+  pushTo(subs, { title: getCfg().name, body: text, url: '/?chat=1', tag: 'chat', badge: unread }).catch(() => {});
+}
 function pushNotif(id) {
   const n = db.prepare('SELECT * FROM notifs WHERE id=?').get(id); if (!n) return;
-  const subs = db.prepare('SELECT * FROM push_subs').all(); if (!subs.length) return;
+  const subs = db.prepare('SELECT * FROM push_subs WHERE customer_id=0').all(); if (!subs.length) return; // só os aparelhos da loja
   const unread = db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n;
   pushTo(subs, { title: n.title, body: n.body, url: n.link || '/painel', tag: `n${n.id}`, badge: unread }).catch(() => {});
 }
@@ -548,6 +562,7 @@ function chatPost(customerId, fromAdmin, b) {
   const at = Date.now();
   const id = Number(db.prepare('INSERT INTO chat_msgs(customer_id,from_admin,body,file,file_name,order_code,product_id,at,seen_admin,seen_customer) VALUES(?,?,?,?,?,?,?,?,?,?)')
     .run(customerId, fromAdmin ? 1 : 0, body, file, file ? str(b.file_name, 120, false) : '', order, product, at, fromAdmin ? 1 : 0, fromAdmin ? 0 : 1).lastInsertRowid);
+  if (fromAdmin) setImmediate(() => pushCustomer(customerId, body ? body.replace(/\*/g, '').slice(0, 160) : order ? `Mandou o pedido #${order}` : file.endsWith('.pdf') ? '📎 Mandou um PDF' : file ? '📷 Mandou uma foto' : 'Nova mensagem no chat'));
   if (!fromAdmin) { // aviso no sininho e no celular: uma notificação por conversa, atualizada a cada mensagem
     const c = db.prepare('SELECT name FROM customers WHERE id=?').get(customerId), title = `Mensagem de ${String(c?.name || 'cliente').split(' ')[0]}`;
     const pn = product && db.prepare('SELECT name FROM products WHERE id=?').get(product)?.name;
@@ -617,12 +632,12 @@ const routes = {
     const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
     const after = Math.max(0, Math.floor(+url.searchParams.get('after') || 0)), peek = url.searchParams.get('so_contar') === '1';
     const unread = db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE customer_id=? AND from_admin=1 AND seen_customer=0').get(me.id).n;
-    if (peek) return { unread };
+    if (peek) return { unread, push_key: VAPID.publicKey };
     const msgs = (after ? db.prepare('SELECT * FROM chat_msgs WHERE customer_id=? AND id>? ORDER BY id').all(me.id, after)
       : db.prepare('SELECT * FROM (SELECT * FROM chat_msgs WHERE customer_id=? ORDER BY id DESC LIMIT 300) ORDER BY id').all(me.id)).map(chatMsgOut);
     db.prepare('UPDATE chat_msgs SET seen_customer=1 WHERE customer_id=? AND from_admin=1 AND seen_customer=0').run(me.id);
     const seen = db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat_msgs WHERE customer_id=? AND from_admin=0 AND seen_admin=1').get(me.id).m;
-    return { msgs, unread: 0, seen_upto: seen, store: getCfg().name };
+    return { msgs, unread: 0, seen_upto: seen, store: getCfg().name, push_key: VAPID.publicKey };
   },
   'POST /api/chat': async req => {
     const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
@@ -631,6 +646,23 @@ const routes = {
   'POST /api/chat/arquivo': async (req, res, url) => {
     const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
     floodCheck(me.id); return chatUpload(req, url);
+  },
+  // Revendedor: ativar/desativar o aviso no celular quando a loja responder no chat.
+  'POST /api/push/subscribe': async req => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    savePushSub(await readJson(req), me.id); return { ok: true };
+  },
+  'POST /api/push/unsubscribe': async req => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    db.prepare('DELETE FROM push_subs WHERE endpoint=? AND customer_id=?').run(String((await readJson(req)).endpoint || ''), me.id); return { ok: true };
+  },
+  'POST /api/push/test': async req => {
+    const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
+    const endpoint = String((await readJson(req)).endpoint || '');
+    const subs = db.prepare('SELECT * FROM push_subs WHERE customer_id=? AND endpoint=?').all(me.id, endpoint);
+    if (!subs.length) bad('Avisos não estão ligados neste aparelho');
+    if (!(await pushTo(subs, { title: getCfg().name, body: 'Avisos ligados! Quando a loja responder no chat, chega assim.', url: '/?chat=1', tag: 'teste', badge: 0 }))) bad('O aviso não saiu. Desligue e ative de novo.');
+    return { ok: true };
   },
   'GET /api/chat/arquivo': (req, res, url) => {
     const me = getCustomer(req); if (!me) throw new HttpError(401, 'Entre na sua conta');
@@ -869,23 +901,20 @@ const routes = {
   // Avisos no celular: chave pública, ativar/desativar neste aparelho e mandar um teste.
   'POST /api/admin/push/subscribe': async req => {
     const b = await readJson(req), s = b.subscription || {};
-    const endpoint = String(s.endpoint || ''), p256dh = String(s.keys?.p256dh || ''), auth = String(s.keys?.auth || '');
-    if (!/^https:\/\/[^\s]{10,900}$/.test(endpoint) || !/^[\w-]{80,100}$/.test(p256dh) || !/^[\w-]{16,30}$/.test(auth)) bad('Inscrição de avisos inválida');
-    db.prepare('INSERT INTO push_subs(endpoint,p256dh,auth,device,created_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,device=excluded.device')
-      .run(endpoint, p256dh, auth, str(b.device, 60, false), Date.now());
-    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n };
+    savePushSub(b, 0);
+    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs WHERE customer_id=0').get().n };
   },
   'POST /api/admin/push/unsubscribe': async req => {
-    db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(String((await readJson(req)).endpoint || ''));
-    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n };
+    db.prepare('DELETE FROM push_subs WHERE endpoint=? AND customer_id=0').run(String((await readJson(req)).endpoint || ''));
+    return { ok: true, devices: db.prepare('SELECT COUNT(*) n FROM push_subs WHERE customer_id=0').get().n };
   },
   'POST /api/admin/push/test': async req => {
     const endpoint = String((await readJson(req)).endpoint || '');
-    const subs = db.prepare('SELECT * FROM push_subs' + (endpoint ? ' WHERE endpoint=?' : '')).all(...(endpoint ? [endpoint] : []));
+    const subs = db.prepare('SELECT * FROM push_subs WHERE customer_id=0' + (endpoint ? ' AND endpoint=?' : '')).all(...(endpoint ? [endpoint] : []));
     if (!subs.length) bad('Nenhum aparelho com avisos ativados');
     const unread = db.prepare('SELECT COUNT(*) n FROM notifs WHERE read=0').get().n;
     const ok = await pushTo(subs, { title: 'Avisos ligados!', body: 'É assim que chega quando alguém comprar no site.', url: '/painel', tag: 'teste', badge: unread || 1 });
-    if (!ok) { const st = db.prepare('SELECT last_status FROM push_subs' + (endpoint ? ' WHERE endpoint=?' : '')).get(...(endpoint ? [endpoint] : []))?.last_status;
+    if (!ok) { const st = db.prepare('SELECT last_status FROM push_subs WHERE customer_id=0' + (endpoint ? ' AND endpoint=?' : '')).get(...(endpoint ? [endpoint] : []))?.last_status;
       bad(`O aviso não saiu${st ? ` (resposta: ${st})` : ''}. Desligue e ative de novo neste aparelho.`); }
     return { ok: true, sent: ok };
   },
@@ -906,7 +935,7 @@ const routes = {
       (SELECT COALESCE(SUM(o.total_cents-MIN(o.total_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM payments p WHERE p.order_code=o.code))),0)
         FROM orders o WHERE o.customer_id=c.id AND o.status<>'Cancelado' AND o.pay='Fiado' AND o.paid=0) owed
       FROM customers c ORDER BY c.created_at DESC`).all(),
-    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), chat_unread: db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE from_admin=0 AND seen_admin=0').get().n, push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs').get().n, list: db.prepare('SELECT device,created_at,last_at,last_status,substr(endpoint,1,40) host FROM push_subs ORDER BY created_at DESC').all() }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
+    storage: { ok: STORAGE_OK, dir: DATA_DIR }, backup: backupInfo(), chat_unread: db.prepare('SELECT COUNT(*) n FROM chat_msgs WHERE from_admin=0 AND seen_admin=0').get().n, push: { key: VAPID.publicKey, devices: db.prepare('SELECT COUNT(*) n FROM push_subs WHERE customer_id=0').get().n, clients: db.prepare('SELECT COUNT(DISTINCT customer_id) n FROM push_subs WHERE customer_id>0').get().n, list: db.prepare('SELECT device,created_at,last_at,last_status,substr(endpoint,1,40) host FROM push_subs WHERE customer_id=0 ORDER BY created_at DESC').all() }, today: brToday(), now: Date.now(), now_min: brParts(Date.now()).min, mail: MAIL_ON,
   }),
 
   'PATCH /api/admin/orders': async req => {

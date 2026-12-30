@@ -2,6 +2,7 @@
    Usa $, api, esc, toast e num do common.js. Na loja: chatInit(logado), openChat({texto, pedido, anexar}),
    chatSendText(texto, pedido). As mensagens novas chegam a cada 4 s com o chat aberto. */
 (function () {
+  let pushKey = '';
   let on = false, open = false, lastId = 0, seenUpto = 0, msgs = [], order = '', product = null, timer = null, sending = false, myOrders = null;
   const fmtTime = t => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const dayLabel = t => { const d = new Date(t), today = new Date(), y = new Date(Date.now() - 864e5);
@@ -17,6 +18,7 @@
         <span>Chat</span><b class="chatcount" id="chatCount" hidden></b></button>
       <section class="chatbox" id="chatBox" hidden role="dialog" aria-label="Chat com a loja">
         <div class="chathd"><div><b>Chat com a loja</b><small id="chatSub">Responderemos por aqui</small></div><button type="button" class="ghost" id="chatClose">Fechar</button></div>
+        <div class="chatpush" id="chatPush" hidden></div>
         <div class="chatlist" id="chatList" aria-live="polite"></div>
         <div class="chatref" id="chatRef" hidden></div>
         <div class="chatpick" id="chatPick" hidden></div>
@@ -63,8 +65,8 @@
   async function poll() {
     if (!on) return;
     try {
-      if (!open) { const r = await api('/api/chat?so_contar=1'); badge(r.unread); return; }
-      const r = await api('/api/chat' + (lastId ? `?after=${lastId}` : ''));
+      if (!open) { const r = await api('/api/chat?so_contar=1'); pushKey = r.push_key || pushKey; badge(r.unread); appIcon(r.unread); return; }
+      const r = await api('/api/chat' + (lastId ? `?after=${lastId}` : '')); pushKey = r.push_key || pushKey; appIcon(0);
       if (r.msgs.length) { if (!lastId) msgs = r.msgs; else msgs = msgs.concat(r.msgs.filter(m => !msgs.some(x => x.id === m.id))); lastId = msgs.length ? msgs[msgs.length - 1].id : lastId; }
       const changed = r.seen_upto !== seenUpto; seenUpto = r.seen_upto || 0;
       if (r.msgs.length || changed || !lastId) render(!lastId || r.msgs.length);
@@ -102,7 +104,7 @@
     myOrders = null; $('chatPick').hidden = true;
     if (opt.text !== undefined) { $('chatText').value = opt.text; grow(); }
     if (opt.attach) $('chatFile').click(); // antes de esperar a rede: o iPhone só abre a galeria logo depois do toque
-    render(true); await poll(); schedule();
+    render(true); pushBanner(); await poll(); schedule();
     if (!opt.attach && innerWidth > 700) $('chatText').focus();
   };
   function closeChat() { open = false; $('chatBox').hidden = true; $('chatFab').hidden = !on; document.body.classList.remove('chatopen'); schedule(); }
@@ -133,5 +135,56 @@
     on = !!logged; $('chatFab').hidden = !on || open;
     if (!on) { open = false; $('chatBox').hidden = true; msgs = []; lastId = 0; badge(0); clearInterval(timer); return; }
     poll(); schedule();
+    if (/[?&]chat=1\b/.test(location.search)) { history.replaceState(null, '', location.pathname); openChat(); } // veio do aviso no celular
+  };
+
+  /* ---------- aviso no celular quando a loja responde (Web Push) ---------- */
+  const appIcon = n => { try { if ('setAppBadge' in navigator) (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch {} };
+  async function mySub() { if (!pushOK()) return null; const r = await navigator.serviceWorker.getRegistration('/'); return r && r.scope === location.origin + '/' ? r.pushManager.getSubscription() : null; }
+  async function pushState() {
+    const sub = await mySub().catch(() => null);
+    if (sub) return 'on';
+    if (pushOK() && Notification.permission === 'denied') return 'denied';
+    if (pushOK()) return 'can';
+    if (isIOS() && !isApp()) return 'install';
+    return 'none';
+  }
+  async function enablePush() {
+    const perm = await Notification.requestPermission(); // precisa vir direto do toque
+    if (perm !== 'granted') throw new Error(perm === 'denied' ? 'Avisos bloqueados. Libere nos ajustes do celular.' : 'Avisos não autorizados');
+    if (!pushKey) pushKey = (await api('/api/chat?so_contar=1')).push_key;
+    const reg = await navigator.serviceWorker.register('/loja-sw.js', { scope: '/' }); await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) });
+    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON(), device: deviceName() } });
+  }
+  // Convite dentro do chat (some depois de ativar ou de "Agora não").
+  async function pushBanner() {
+    const b = $('chatPush'); if (!b) return; const st = await pushState();
+    if (localStorage.getItem('chatPushOff') === '1' || st === 'on' || st === 'denied' || st === 'none') { b.hidden = true; return; }
+    b.hidden = false;
+    b.innerHTML = st === 'can'
+      ? `<span>🔔 Quer saber na hora quando a loja responder?</span><button type="button" id="chatPushOn">Ativar avisos</button><button type="button" class="nblink" id="chatPushX">Agora não</button>`
+      : `<span>🔔 Para receber aviso no iPhone: no Safari, toque em <b>Compartilhar</b> › <b>Adicionar à Tela de Início</b> e abra a loja pelo ícone <b>NOVARE</b>.</span><button type="button" class="nblink" id="chatPushX">Ok</button>`;
+    $('chatPushX').onclick = () => { localStorage.setItem('chatPushOff', '1'); b.hidden = true; };
+    if ($('chatPushOn')) $('chatPushOn').onclick = async () => { try { await enablePush(); toast('Avisos ligados neste celular'); b.hidden = true; } catch (e) { toast(e.message); } };
+  }
+  // Quadro em "Minha conta": ligar, testar e desligar.
+  window.chatPushBox = async el => {
+    if (!el) return; const st = await pushState();
+    const msg = { on: '<p class="pushok"><b>Avisos ligados neste celular.</b> Quando a loja responder no chat, chega uma notificação e o ícone mostra quantas mensagens novas.</p><div class="bar"><button type="button" class="ghost" data-cp="test">Mandar um teste</button><button type="button" class="ghost danger" data-cp="off">Desligar</button></div>',
+      can: '<p class="small" style="margin:0">Receba uma notificação no celular quando a loja responder no chat.</p><div class="bar"><button type="button" data-cp="on">Ativar avisos</button></div>',
+      denied: `<p class="small owe" style="margin:0">Os avisos estão bloqueados neste aparelho. ${isIOS() ? 'No iPhone: Ajustes › Notificações › NOVARE › Permitir.' : 'Libere nas configurações do site (cadeado ao lado do endereço).'}</p>`,
+      install: '<p class="small" style="margin:0"><b>No iPhone, primeiro instale a loja:</b> no Safari, toque em <b>Compartilhar</b> › <b>Adicionar à Tela de Início</b>. Depois abra pelo ícone <b>NOVARE</b>, entre na sua conta e toque em Ativar avisos aqui. (Precisa do iOS 16.4 ou mais novo.)</p>',
+      none: '<p class="small" style="margin:0">Este navegador não recebe avisos. No celular, use o Chrome (Android) ou instale a loja pelo Safari (iPhone).</p>' }[st];
+    el.innerHTML = `<section class="fiadobox"><div class="lbl">Avisos do chat no celular</div>${msg}</section>`;
+    el.querySelectorAll('[data-cp]').forEach(btn => btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        if (btn.dataset.cp === 'on') { await enablePush(); toast('Avisos ligados neste celular'); }
+        else if (btn.dataset.cp === 'test') { const s = await mySub(); await api('/api/push/test', { method: 'POST', body: { endpoint: s?.endpoint || '' } }); toast('Teste enviado: deve chegar em instantes'); }
+        else { const s = await mySub(); if (s) { await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: s.endpoint } }); await s.unsubscribe(); } appIcon(0); toast('Avisos desligados'); }
+      } catch (e) { toast(e.message); }
+      window.chatPushBox(el);
+    });
   };
 })();

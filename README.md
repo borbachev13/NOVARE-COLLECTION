@@ -97,6 +97,10 @@ sair do site. "Enviar pedido para a loja", "Falar com a loja sobre este pedido/f
 conversas com o número de não lidas; cada mensagem nova vira notificação no sininho e aviso no celular. Ao mudar o
 status de um pedido, o painel oferece "Mandar no chat do site" além do WhatsApp. Marcas de lida (✓✓) dos dois lados.
 Os arquivos ficam em `chat/` na pasta de dados (vão no backup .zip); cada um só abre para a loja e para o dono da conversa.
+O revendedor pode ativar **aviso no celular** (convite dentro do chat e quadro em Minha conta): quando a loja responde,
+chega uma notificação e o ícone da loja instalada mostra as mensagens não lidas; tocar abre o site com o chat aberto
+(`/?chat=1`). A loja também é instalável (`loja.webmanifest`, `loja-sw.js`); no iPhone é preciso instalar pelo Safari.
+Os aparelhos ficam em `push_subs` com `customer_id` (0 = loja), então os avisos da loja e os do revendedor não se misturam.
 
 ## App do painel e avisos no celular
 

@@ -10,6 +10,11 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/loja.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NOVARE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#2a1d16">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -133,6 +138,7 @@
     <div class="bar" style="justify-content:space-between"><h1 style="font-size:clamp(36px,5vw,52px)" id="contaTitle">Minha conta</h1><button class="ghost" id="logoutBtn">Sair</button></div>
     <div id="myFiado"></div>
     <div id="myPays"></div>
+    <div id="myPush"></div>
     <h2>Meus pedidos</h2>
     <div id="myOrders"><p class="small">Carregando…</p></div>
     <details class="box"><summary>Meus dados</summary>
@@ -446,6 +452,7 @@ async function renderConta(){
   document.title='Minha conta · '+store.cfg.name;
   try{account=await api('/api/conta')}catch(e){if(e.status===401){await load();nav('/entrar?volta=/conta')}else $('myOrders').textContent='Não foi possível carregar seus pedidos.';return}
   const me=account.me;$('contaTitle').textContent=`Olá, ${me.name.split(' ')[0]}`;
+  if(window.chatPushBox)chatPushBox($('myPush'));
   $('meName').value=me.name;$('meWa').value=me.whatsapp;$('meEmail').value=me.email;
   // Resumo do fiado: o que está em aberto, o total e a chave PIX.
   const fo=account.orders.filter(o=>o.pay==='Fiado'&&!o.paid&&o.status!=='Cancelado').sort((a,b)=>a.created_at-b.created_at);
