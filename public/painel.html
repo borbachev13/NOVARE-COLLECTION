@@ -400,6 +400,11 @@ function chargeMsg(c,os){
 }
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobchat]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobchat);if(!c)return;
   const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);b.disabled=true;if(await chatNotify(c.id,chargeMsg(c,os),'',c.name))b.textContent='Cobrado no chat ✓';else b.disabled=false});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobpaid]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobpaid);if(!c)return;
+  const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0&&o.fiado.charged),tot=os.reduce((a,o)=>a+o.due_cents,0);if(!os.length)return;
+  if(!confirm(`Marcar como pago o que foi cobrado de ${c.name}?\n\n${brl(tot)} · ${os.length} ${os.length===1?'pedido':'pedidos'} (${os.map(o=>num(o.code)).join(', ')}).\n\nO que ainda não foi cobrado continua em aberto.`))return;
+  b.disabled=true;try{await api('/api/admin/customers/pay-orders',{method:'POST',body:{id:c.id,codes:os.map(o=>o.code)}});toast(`${c.name.split(' ')[0]}: ${brl(tot)} pago`);load()}
+  catch(err){if(err.status===401)showLogin(true);toast(err.message);b.disabled=false}});
 function renderCob(){
   const nc=nextCharge(),we=addD(nc,-5),ws=addD(we,-6);
   const rows=S.customers.map(c=>{
@@ -417,8 +422,7 @@ function renderCob(){
     const w=r.c.whatsapp.replace(/\D/g,''),sit=r.late?'<span class="pill bad">Vencido · bloqueado</span>':r.ch?`<span class="pill">Cobrado · vence ${dd(r.due)}</span>`:'<span class="pill">Em dia</span>';
     return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'} · ${r.c.cycle==='mensal'?'mensal':'semanal'}</div></td>
       <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(r.next)}</div>`:''}</td><td>${sit}</td>
-      <td class="acts2">${(r.late||r.ch)?`<button type="button" class="btn mini ready" data-cobchat="${r.c.id}">Cobrar no chat</button>`:''}
-      ${(r.late||r.ch)&&r.c.email&&S.mail?`<button class="ghost mini" data-cmail="${r.c.id}">Reenviar e-mail</button>`:''}
+      <td class="acts2">${(r.late||r.ch)?`<button type="button" class="btn mini paidbtn" data-cobpaid="${r.c.id}">Pago</button><button type="button" class="btn mini ready" data-cobchat="${r.c.id}">Cobrar no chat</button>`:''}
       <a class="btn mini ghost" href="/painel/fiado?id=${r.c.id}">Ver fiado</a></td></tr>`}).join('')
     :'<tr><td colspan="6">Nenhum fiado em aberto.</td></tr>';
 }

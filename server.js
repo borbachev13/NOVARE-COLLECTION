@@ -1044,6 +1044,19 @@ const routes = {
     });
   },
   // Pagamento de fiado pelo cliente: abate do pedido mais antigo para o mais novo.
+  // Cobrança > "Pago": quita de uma vez os pedidos de fiado indicados (os que já foram cobrados).
+  'POST /api/admin/customers/pay-orders': async req => {
+    const b = await readJson(req), id = Math.floor(+b.id), codes = (Array.isArray(b.codes) ? b.codes : []).map(String).slice(0, 500);
+    return tx(() => {
+      let used = 0;
+      for (const code of codes) {
+        const o = db.prepare("SELECT * FROM orders WHERE code=? AND customer_id=? AND pay='Fiado' AND paid=0 AND status<>'Cancelado'").get(code, id);
+        if (o) used += addPayment(o, o.total_cents);
+      }
+      if (!used) bad('Nada para quitar: esses pedidos já estão pagos');
+      return { used };
+    });
+  },
   'POST /api/admin/customers/payment': async req => {
     const b = await readJson(req), id = Math.floor(+b.id), amount = cents(b.amount_cents);
     return tx(() => {

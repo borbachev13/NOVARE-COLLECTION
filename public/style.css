@@ -761,3 +761,5 @@ p.pill.ok{justify-self:start;margin:0}
 .chatpush[hidden]{display:none}.chatpush span{flex:1 1 180px}
 .chatpush button:not(.nblink){min-height:34px;padding:4px 12px;font-size:13px}
 #myPush{margin-top:16px}
+.paidbtn{background:#1f8a4c!important;border-color:#1f8a4c!important;color:#fff!important}
+.paidbtn:hover{background:#196f3d!important}
