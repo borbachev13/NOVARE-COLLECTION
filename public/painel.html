@@ -488,12 +488,14 @@ async function chatPull(){
 function renderThread(){
   const c=CH.cust,w=c.whatsapp.replace(/\D/g,'');
   $('acThread').innerHTML=`<div class="achd"><button type="button" class="ghost mini acback" id="acBack" aria-label="Voltar às conversas">‹</button><div><b>${esc(c.name)}</b><small>${esc(c.whatsapp)}${c.email?' · '+esc(c.email):''}</small></div>
-    <span class="bar" style="margin:0"><a class="btn mini ghost" href="/painel/cliente?id=${c.id}">Ver cliente</a>${w.length>=10?`<a class="btn mini ghost" href="https://wa.me/${w.length<=11?'55'+w:w}" target="_blank" rel="noopener">WhatsApp</a>`:''}</span></div>
+    <span class="bar" style="margin:0"><button type="button" class="ghost danger mini" id="acDel">Excluir conversa</button><a class="btn mini ghost" href="/painel/cliente?id=${c.id}">Ver cliente</a>${w.length>=10?`<a class="btn mini ghost" href="https://wa.me/${w.length<=11?'55'+w:w}" target="_blank" rel="noopener">WhatsApp</a>`:''}</span></div>
     <div class="chatlist" id="acMsgs"></div>
     <form class="chatform" id="acForm"><button type="button" class="ghost chatclip" id="acClip" aria-label="Enviar foto ou PDF">📎</button><input type="file" id="acFile" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
       <textarea id="acText" rows="1" maxlength="4000" placeholder="Responder ${esc(c.name.split(' ')[0])}…" aria-label="Mensagem"></textarea><button type="submit" id="acSend">Enviar</button></form>`;
   renderMsgs(true);
   $('acBack').onclick=()=>{$('achat').classList.remove('open');CH.cur=0;history.replaceState(null,'','#chat');renderAcList()};
+  $('acDel').onclick=async()=>{if(!(await chatDelete(c)))return;$('achat').classList.remove('open');CH.cur=0;CH.cust=null;CH.msgs=[];history.replaceState(null,'','#chat');
+    $('acThread').innerHTML='<p class="acempty">Conversa excluída.</p>';chatList()};
   $('acClip').onclick=()=>$('acFile').click();
   $('acFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)chatSendAdmin('',f)};
   const ta=$('acText'),grow=()=>{ta.style.height='auto';ta.style.height=Math.min(160,ta.scrollHeight)+'px'};ta.oninput=grow;

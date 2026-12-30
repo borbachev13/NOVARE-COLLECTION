@@ -231,3 +231,10 @@ document.addEventListener('click',async e=>{
   }catch(err){toast(err.message||'Não foi possível')}
   finally{b.disabled=false;document.dispatchEvent(new CustomEvent('novare:push'))}
 });
+
+// Excluir a conversa do chat com um revendedor (aba Chat e chat flutuante). Devolve true se excluiu.
+async function chatDelete(c){
+  if(!confirm(`Excluir a conversa com ${c.name}?\n\nApaga todas as mensagens, fotos e PDFs, aqui e no chat do site do revendedor. Não dá para desfazer.`))return false;
+  try{await api('/api/admin/chat',{method:'DELETE',body:{id:c.id}});toast('Conversa excluída');document.dispatchEvent(new CustomEvent('novare:chatdel',{detail:c.id}));return true}
+  catch(e){toast(e.message);return false}
+}

@@ -31,6 +31,7 @@
       e.preventDefault(); openChat(+a.getAttribute('href').split('-').pop());
     });
     document.addEventListener('novare:notif', e => { if (e.detail.some(n => n.kind === 'chat')) refresh(); });
+    document.addEventListener('novare:chatdel', e => { if (cur === e.detail) { cur = 0; cust = null; msgs = []; if (open) showList(); } loadList(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   }
   function badge(n) { const b = el('pcCount'); if (b) { b.textContent = n > 99 ? '99+' : n; b.hidden = !n; } }
@@ -70,7 +71,8 @@
     try {
       const r = await api(`/api/admin/chat?id=${cur}${last ? '&after=' + last : ''}`);
       if (!cust) { cust = r.customer; const w = cust.whatsapp.replace(/\D/g, '');
-        el('pcHead').innerHTML = `<b>${esc(cust.name)}</b><small><a href="/painel/cliente?id=${cust.id}">Ver cliente</a>${w.length >= 10 ? ` · <a href="https://wa.me/${w.length <= 11 ? '55' + w : w}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</small>`;
+        el('pcHead').innerHTML = `<b>${esc(cust.name)}</b><small><a href="/painel/cliente?id=${cust.id}">Ver cliente</a>${w.length >= 10 ? ` · <a href="https://wa.me/${w.length <= 11 ? '55' + w : w}" target="_blank" rel="noopener">WhatsApp</a>` : ''} · <button type="button" class="pcdel" id="pcDel">Excluir conversa</button></small>`;
+        el('pcDel').onclick = async () => { if (await chatDelete(cust)) { cur = 0; cust = null; msgs = []; showList(); } };
         el('pcText').placeholder = `Responder ${cust.name.split(' ')[0]}…`; }
       const add = r.msgs.filter(m => !msgs.some(x => x.id === m.id)); msgs = msgs.concat(add); last = msgs.length ? msgs[msgs.length - 1].id : 0;
       const ch = r.seen_upto !== seen; seen = r.seen_upto;

@@ -830,6 +830,17 @@ const routes = {
     if (!db.prepare('SELECT 1 FROM customers WHERE id=?').get(id)) throw new HttpError(404, 'Cliente não encontrado');
     return chatPost(id, true, b);
   },
+  // Exclui a conversa inteira com um revendedor (mensagens, fotos e PDFs). Some também do chat dele.
+  'DELETE /api/admin/chat': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    const files = db.prepare("SELECT file FROM chat_msgs WHERE customer_id=? AND file<>''").all(id).map(r => r.file);
+    const n = tx(() => {
+      db.prepare("DELETE FROM notifs WHERE kind='chat' AND ref=?").run(String(id));
+      return db.prepare('DELETE FROM chat_msgs WHERE customer_id=?').run(id).changes;
+    });
+    for (const f of files) if (CHAT_FILE_RE.test(f)) fs.rmSync(path.join(CHATF, f), { force: true });
+    return { ok: true, deleted: n };
+  },
   'POST /api/admin/chat/arquivo': async (req, res, url) => chatUpload(req, url),
   'GET /api/admin/chat/arquivo': (req, res, url) => {
     const f = String(url.searchParams.get('f') || '');

@@ -734,3 +734,4 @@ p.pill.ok{justify-self:start;margin:0}
 .pcbody{flex:1;display:flex;flex-direction:column;min-height:0}
 .pcq{margin:10px;width:calc(100% - 20px)}
 .pclist{flex:1;overflow-y:auto}
+.pcdel{background:none;border:0;min-height:0;padding:0;color:#f0b3a6;text-decoration:underline;font:inherit;cursor:pointer}
