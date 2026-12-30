@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS notifs(
   }
   add('orders', 'label_id', "TEXT NOT NULL DEFAULT ''");
   add('orders', 'label_printed_at', 'INTEGER NOT NULL DEFAULT 0'); // quando a etiqueta foi baixada/impressa pela 1ª vez
+  add('orders', 'charge_now', "TEXT NOT NULL DEFAULT ''");       // "Cobrar agora": dia em que a loja antecipou a cobrança
 }
 
 const DEFAULT_CFG = { backup_email: '', last_backup_mail: '', backup_mail_status: '', last_snapshot: '', name: 'NOVARE COLLECTION', drop: 'Drop Verão 26', date: '', pix: '', whatsapp: '', pickup: '', label_fee: '50', ship_cutoff: '13:15', pix_name: '', pix_city: '', charge_since: '', last_charge_run: '' }; // label_fee: taxa por bolsa do envio com etiqueta, em centavos
@@ -273,8 +274,12 @@ function fiadoInfo(o) {
     const wd = new Date(base + 'T00:00:00Z').getUTCDay(); week_end = addDays(base, (5 - wd + 7) % 7); // sexta
     week_start = addDays(week_end, -6); charge = addDays(week_end, 5);
   }
-  const due = addDays(charge, 5), today = brToday(), now = brParts(Date.now()).min;
-  return { cycle, week_start, week_end, charge, due, charged: today > charge || (today === charge && now >= CHARGE_MIN), overdue: today > due };
+  const today = brToday(), now = brParts(Date.now()).min;
+  // Cobrança antecipada pela loja ("Cobrar agora"): conta como cobrado naquele dia e vence 5 dias depois.
+  const early = o.charge_now && o.charge_now < charge ? o.charge_now : '';
+  if (early) charge = early;
+  const due = addDays(charge, 5);
+  return { cycle, week_start, week_end, charge, due, early: !!early, charged: early ? today >= charge : today > charge || (today === charge && now >= CHARGE_MIN), overdue: today > due };
 }
 // Situação do fiado de um cliente: o que já foi cobrado, o que venceu e se está bloqueado.
 function fiadoState(customerId) {
@@ -1044,6 +1049,14 @@ const routes = {
     });
   },
   // Pagamento de fiado pelo cliente: abate do pedido mais antigo para o mais novo.
+  // Cobrança > "Cobrar agora": antecipa a cobrança do fiado ainda não cobrado do revendedor (vence em 5 dias).
+  'POST /api/admin/customers/charge-now': async req => {
+    const id = Math.floor(+(await readJson(req)).id), today = brToday();
+    const os = getOrders("WHERE customer_id=? AND pay='Fiado' AND status<>'Cancelado'", id).filter(o => o.due_cents > 0 && o.fiado && !o.fiado.charged);
+    if (!os.length) bad('Esse revendedor não tem fiado para antecipar');
+    tx(() => { for (const o of os) db.prepare('UPDATE orders SET charge_now=? WHERE code=?').run(today, o.code); });
+    return { ok: true, orders: os.map(o => o.code), cents: os.reduce((a, o) => a + o.due_cents, 0), due: addDays(today, 5) };
+  },
   // Cobrança > "Pago": quita de uma vez os pedidos de fiado indicados (os que já foram cobrados).
   'POST /api/admin/customers/pay-orders': async req => {
     const b = await readJson(req), id = Math.floor(+b.id), codes = (Array.isArray(b.codes) ? b.codes : []).map(String).slice(0, 500);
