@@ -28,7 +28,7 @@
   <div id="app" hidden>
     <div class="bar" style="justify-content:space-between;align-items:center">
       <div><h1 class="code" id="code" style="font-size:clamp(36px,5vw,52px)"></h1><div class="small" id="when"></div></div>
-      <div class="bar" style="align-items:end"><label style="min-width:220px">Status<select id="status"></select></label><a class="btn ready" id="readyBtn" target="_blank" rel="noopener" hidden>Avisar o cliente que está pronto</a></div>
+      <div class="bar" style="align-items:end"><label style="min-width:220px">Status<select id="status"></select></label><button type="button" class="btn ready" id="readyBtn" hidden>Avisar no chat</button></div>
     </div>
     <div class="od" style="margin-top:20px">
       <div style="display:grid;gap:20px">
@@ -45,8 +45,7 @@
           <form class="catnew" id="partForm"><label>Registrar pagamento (R$)<input id="partVal" inputmode="decimal" placeholder="Ex.: 100,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
           <button class="ghost" id="togglePaid"></button><div id="payHist"></div></section>
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
-        <section class="card2"><h2>Chat do site</h2><p class="small">Converse com o revendedor pelo chat da loja.</p><a class="btn" id="pdChat">Abrir chat com o cliente</a></section>
-        <section class="card2"><h2>Mensagem no WhatsApp</h2><p class="small">Abre o WhatsApp do cliente com a mensagem pronta. Você revisa antes de enviar.</p><div class="wabtns" id="wa"></div></section>
+        <section class="card2"><h2>Mensagem no chat</h2><p class="small">Manda a mensagem pronta no chat do site, com o cartão do pedido. “Mensagem livre” abre o chat para você escrever.</p><div class="wabtns" id="wa"></div><a class="btn ghost" id="pdChat">Abrir chat com o cliente</a></section>
       </div>
     </div>
   </div>
@@ -93,8 +92,8 @@ function render(){
   $('labelInfo').hidden=!(etq&&O.label_printed_at);if(etq&&O.label_printed_at)$('labelInfo').textContent=`✓ Etiqueta impressa ${printedAt(O.label_printed_at)}`;
   $('pickup').textContent=etq?`O cliente anexou a etiqueta de envio${O.ship_cents?` e pagou ${brl(O.ship_cents)} de taxa`:''}. Baixe, imprima e cole no pacote.${O.ship_by&&!['Enviado','Cancelado'].includes(O.status)?`\nPostagem prevista: ${shipLabel(O.ship_by,S.today)}.`:''}`
     :O.address&&!['Retirada no local'].includes(O.address)?`Pedido antigo, com entrega em: ${O.address}`:(S.cfg.pickup||'Local de retirada ainda não configurado. Preencha em Configurações.');
-  $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar o cliente que foi enviado”, no topo: abre o WhatsApp dele e o status muda sozinho para “Enviado”.'
-    :'Quando separar o pedido, clique em “Avisar o cliente que está pronto”, no topo: abre o WhatsApp do cliente com a mensagem e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.';
+  $('dlvHelp').textContent=etq?'Depois de postar, clique em “Avisar no chat que foi enviado”, no topo: a mensagem vai no chat do site e o status muda sozinho para “Enviado”.'
+    :'Quando separar o pedido, clique em “Avisar no chat que está pronto”, no topo: a mensagem vai no chat do site e o status muda sozinho para “Pronto para retirada”. Depois que ele retirar, marque “Retirado”.';
   const c=S.customers.find(x=>x.id===O.customer_id);
   $('pdChat').hidden=!O.customer_id;if(O.customer_id)$('pdChat').href=`/painel#chat-${O.customer_id}`;
   const wa=O.whatsapp.replace(/\D/g,'');
@@ -108,9 +107,15 @@ function render(){
     ['Mensagem livre',`Oi, ${first}! Sobre o seu pedido ${num(O.code)}: `],
   ];
   const waN=wa.length<=11?'55'+wa:wa;
-  const rl=canReady(O)?readyLink(O,S.cfg):'';$('readyBtn').hidden=!rl;if(rl){$('readyBtn').href=rl;$('readyBtn').textContent=readyText(O,true)}
-  $('wa').innerHTML=wa?msgs.map(([l,t])=>`<a class="btn ghost" href="https://wa.me/${waN}?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${l}</a>`).join(''):'<p class="small">Esse pedido não tem WhatsApp válido.</p>';
+  const rl=canReady(O)&&!!O.customer_id;$('readyBtn').hidden=!rl;if(rl)$('readyBtn').textContent=readyText(O,true);
+  window.__pdMsgs=msgs;
+  $('wa').innerHTML=O.customer_id?msgs.map(([l],k)=>`<button type="button" class="btn ghost" data-pdmsg="${k}">${l}</button>`).join(''):'<p class="small">Esse pedido não tem cliente com conta no site, então não dá para mandar no chat.</p>';
 }
+$('readyBtn').addEventListener('click',async()=>{const b=$('readyBtn');b.disabled=true;
+  if(await chatNotify(O.customer_id,readyMsg(O,S.cfg),O.code,O.name)&&O.status!==readyStatus(O))await patch({status:readyStatus(O)},`Status: ${readyStatus(O)}`);b.disabled=false});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-pdmsg]');if(!b)return;const [l,t]=window.__pdMsgs[+b.dataset.pdmsg];
+  if(l==='Mensagem livre'){if(window.adminChatOpen)adminChatOpen(O.customer_id,t);return}
+  b.disabled=true;if(await chatNotify(O.customer_id,t,O.code,O.name))b.textContent=l+' ✓';b.disabled=false});
 async function patch(body,msg){
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message);load()}
@@ -132,8 +137,6 @@ $('delOrder').addEventListener('click',async()=>{
   try{await api('/api/admin/orders',{method:'DELETE',body:{code:O.code}});location.href='/painel'}
   catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}
 });
-// O botão abre o WhatsApp do cliente (link normal) e marca o pedido como pronto.
-$('readyBtn').addEventListener('click',()=>{if(O.status!==readyStatus(O))patch({status:readyStatus(O)},readyStatus(O)==='Enviado'?'Pedido marcado como enviado':'Pedido pronto para retirada')});
 $('status').addEventListener('change',async e=>{const st=e.target.value;await patch({status:st},`Status: ${st}`);if(O&&O.status===st)askWa(O,S.cfg)});
 load();
 }

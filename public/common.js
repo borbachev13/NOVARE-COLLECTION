@@ -69,12 +69,11 @@ function statusMsg(o,cfg){
 }
 // Aviso no canto da tela depois de mudar o status: um botão para avisar o cliente no WhatsApp.
 function askWa(o,cfg){
-  const msg=statusMsg(o,cfg),url=waLink(o,msg),chat=!!(msg&&o.customer_id);let el=document.getElementById('waAsk');
-  if(!url&&!chat){el?.remove();return}
+  const msg=statusMsg(o,cfg),chat=!!(msg&&o.customer_id);let el=document.getElementById('waAsk');
+  if(!chat){el?.remove();return}
   if(!el){el=document.createElement('div');el.id='waAsk';el.className='waask';el.setAttribute('role','status');document.body.appendChild(el)}
   el.innerHTML=`<div><b>Pedido ${esc(num(o.code))}: ${esc(o.status)}</b><div class="small">Quer avisar ${esc(String(o.name||'').split(' ')[0])}?</div></div>
-    ${chat?'<button type="button" class="btn" data-wachat>Mandar no chat do site</button>':''}${url?`<a class="btn ready" href="${url}" target="_blank" rel="noopener">Avisar no WhatsApp</a>`:''}<button type="button" class="ghost" data-wax aria-label="Fechar">Agora não</button>`;
-  el.querySelector('a')?.addEventListener('click',()=>setTimeout(()=>el.remove(),300));
+    <button type="button" class="btn ready" data-wachat>Avisar no chat</button><button type="button" class="ghost" data-wax aria-label="Fechar">Agora não</button>`;
   el.querySelector('[data-wax]').addEventListener('click',()=>el.remove());
   el.querySelector('[data-wachat]')?.addEventListener('click',async e=>{e.target.disabled=true;
     try{await api('/api/admin/chat',{method:'POST',body:{id:o.customer_id,body:msg,order_code:o.code}});toast(`Mandado no chat para ${String(o.name||'').split(' ')[0]}`);el.remove()}
@@ -91,7 +90,7 @@ document.addEventListener('click',e=>{if(e.target.closest('a[href*="/api/admin/e
 const canReady=o=>!['Retirado','Enviado','Cancelado'].includes(o.status)||(o.delivery==='etiqueta'&&o.status==='Enviado');
 // Status que o aviso marca: envio com etiqueta vira "Enviado"; retirada vira "Pronto para retirada".
 const readyStatus=o=>o.delivery==='etiqueta'?'Enviado':'Pronto para retirada';
-const readyText=(o,long)=>o.status===readyStatus(o)?(long?'Avisar o cliente de novo':'Avisar de novo'):o.delivery==='etiqueta'?(long?'Avisar o cliente que foi enviado':'Avisar que foi enviado'):(long?'Avisar o cliente que está pronto':'Avisar que está pronto');
+const readyText=(o,long)=>o.status===readyStatus(o)?(long?'Avisar o cliente de novo no chat':'Avisar de novo no chat'):o.delivery==='etiqueta'?(long?'Avisar no chat que foi enviado':'Avisar no chat que foi enviado'):(long?'Avisar no chat que está pronto':'Avisar no chat que está pronto');
 new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
 /* Arrastar para reordenar. Mouse: clicar e arrastar. Dedo: segurar meio segundo e arrastar
    (um toque rápido rola a página normalmente). onDrop recebe os elementos na nova ordem. */
@@ -249,4 +248,11 @@ function chatCards(m,admin){
   if(p){const ph=p.img?`<img src="${esc(thumb(p.img))}" alt="" loading="lazy">`:'<span class="ccic">🛍️</span>';
     h+=`<a class="chatcard" href="${admin?'/painel/produto?id='+p.id:'/bolsa/'+p.id}">${ph}<span><b>${esc(p.name)}</b><small>${p.active?'Bolsa da loja':'Fora da loja agora'}</small><span class="ccfoot"><span></span><b>${brl(p.price_cents)}</b></span></span></a>`}
   return h;
+}
+
+/* Avisos ao revendedor pelo chat do site (no lugar do WhatsApp). Devolve true se mandou. */
+async function chatNotify(customerId,text,orderCode='',who=''){
+  if(!customerId){toast('Esse pedido não tem cliente com conta no site');return false}
+  try{await api('/api/admin/chat',{method:'POST',body:{id:customerId,body:text,order_code:orderCode||''}});toast(`Mandado no chat${who?' para '+String(who).split(' ')[0]:''}`);return true}
+  catch(e){toast(e.message);return false}
 }

@@ -110,9 +110,10 @@
   }
   function schedule() { clearInterval(timer); if (on) timer = setInterval(() => { if (document.hidden) return; if (open && cur) pull(); else loadList(); }, open ? 4000 : 20000); }
   function refresh() { if (!on) return; if (open && cur) pull(); else loadList(); }
-  function openChat(id) {
+  async function openChat(id, text) {
     if (!on) return; open = true; el('pcBox').hidden = false; el('pcFab').hidden = true; document.body.classList.add('chatopen');
-    if (id) openThread(id); else if (cur) openThread(cur); else showList();
+    if (id) await openThread(id); else if (cur) await openThread(cur); else showList();
+    if (text && el('pcText')) { el('pcText').value = text; el('pcText').dispatchEvent(new Event('input')); el('pcText').focus(); }
   }
   function close() { open = false; el('pcBox').hidden = true; el('pcFab').hidden = !on; document.body.classList.remove('chatopen'); schedule(); loadList(); }
   function stop() { on = false; open = false; clearInterval(timer); el('pcFab')?.remove(); el('pcBox')?.remove(); document.body.classList.remove('chatopen'); }

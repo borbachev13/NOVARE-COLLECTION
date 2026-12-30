@@ -98,7 +98,7 @@
     <div id="pCob" hidden>
       <div class="fiadosum" id="cobHead"></div>
       <div class="warn" id="cobWarn" hidden></div>
-      <p class="note"><b>Semanal:</b> a semana vai de sábado a sexta e a cobrança sai na quarta seguinte. <b>Mensal:</b> o mês fecha no último dia e a cobrança sai na primeira quarta depois. A cobrança sai às 8h, por e-mail, com o PIX copia e cola (quem não tem e-mail, cobre pelo WhatsApp). Escolha o fechamento de cada um na aba Clientes. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
+      <p class="note"><b>Semanal:</b> a semana vai de sábado a sexta e a cobrança sai na quarta seguinte. <b>Mensal:</b> o mês fecha no último dia e a cobrança sai na primeira quarta depois. A cobrança sai às 8h, por e-mail, com o PIX copia e cola (quem não tem e-mail, cobre pelo chat). Escolha o fechamento de cada um na aba Clientes. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Revendedor</th><th>Vencido</th><th>Cobrado, a vencer</th><th>Próxima cobrança</th><th>Situação</th><th></th></tr></thead><tbody id="cobs"></tbody></table></div>
     </div>
 
@@ -273,7 +273,7 @@ function renderHome(){
   if(shipLate.length)todo.push(['bad',`${shipLate.length} ${shipLate.length===1?'pedido atrasado':'pedidos atrasados'} para postar`,'Baixe a etiqueta e poste o quanto antes.','pedidos']);
   const shipToday=shipDue.length-shipLate.length;if(shipToday)todo.push(['',`${shipToday} ${shipToday===1?'pedido':'pedidos'} para postar hoje`,work&&left>0?`Até as ${S.cfg.ship_cutoff||'13:15'}.`:'Na próxima postagem.','pedidos']);
   const ready=S.orders.filter(o=>o.status==='Pago'&&o.delivery!=='etiqueta');if(ready.length)todo.push(['',`${ready.length} ${ready.length===1?'pedido pago':'pedidos pagos'} para separar`,'Separe e avise que está pronto para retirada.','pedidos']);
-  if(oldPix.length)todo.push(['',`${oldPix.length} PIX aguardando há mais de 1 dia`,`${brl(oldPix.reduce((a,o)=>a+o.due_cents,0))}. Que tal lembrar pelo WhatsApp?`,'pedidos']);
+  if(oldPix.length)todo.push(['',`${oldPix.length} PIX aguardando há mais de 1 dia`,`${brl(oldPix.reduce((a,o)=>a+o.due_cents,0))}. Que tal lembrar pelo chat?`,'pedidos']);
   if(lateCli)todo.push(['bad',`${lateCli} ${lateCli===1?'revendedor':'revendedores'} com fiado vencido`,`${brl(fiadoLate.reduce((a,o)=>a+o.due_cents,0))} em atraso. Cobre pela aba Cobrança.`,'cobranca']);
   const resets=S.customers.filter(c=>c.reset_at);if(resets.length)todo.push(['',`${resets.length} ${resets.length===1?'pedido':'pedidos'} de nova senha`,resets.map(c=>c.name.split(' ')[0]).slice(0,3).join(', ')+'. Mande o link pelo WhatsApp.','clientes']);
   const low=[];S.products.filter(p=>p.active).forEach(p=>p.stock.forEach(s=>{if(!s.unlimited&&s.qty<=2)low.push({p,s})}));
@@ -326,7 +326,7 @@ function renderShip(){
     +(due.length?due.map(o=>{const late=o.ship_by<S.today;return `<div class="shiprow">
       <span><a href="/painel/pedido?code=${encodeURIComponent(o.code)}"><b>${esc(num(o.code))}</b></a> · ${esc(o.name)} <span class="small">· ${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join(', ')}</span>
       ${late?`<span class="pill bad">atrasado · era ${esc(o.ship_by.split('-').reverse().slice(0,2).join('/'))}</span>`:''}${o.due_cents&&o.pay!=='Fiado'?'<span class="pill bad">PIX não pago</span>':''}${o.label_printed_at?`<span class="pill ok">✓ Etiqueta impressa ${esc(printedAt(o.label_printed_at))}</span>`:''}</span>
-      <span class="acts2"><a class="btn mini ghost" href="/api/admin/etiqueta?code=${encodeURIComponent(o.code)}">${o.label_printed_at?'Baixar de novo':'Baixar etiqueta'}</a>${readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">Avisar que foi enviado</a>`:''}</span></div>`}).join('')
+      <span class="acts2"><a class="btn mini ghost" href="/api/admin/etiqueta?code=${encodeURIComponent(o.code)}">${o.label_printed_at?'Baixar de novo':'Baixar etiqueta'}</a>${o.customer_id?`<button type="button" class="btn mini ready" data-ready="${esc(o.code)}">Avisar no chat que foi enviado</button>`:''}</span></div>`}).join('')
       :'<p class="small">Nada para postar hoje.</p>');
 }
 function renderOrders(){
@@ -342,7 +342,7 @@ function renderOrders(){
    <td>${new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td>
    <td>${esc(o.name)}<div class="small">${esc(o.whatsapp)}${o.email?' · '+esc(o.email):''}</div>${o.address&&o.address!=='Retirada no local'?`<div class="small">${esc(o.address)}${o.cep?' · CEP '+esc(o.cep):''}</div>`:''}</td>
    <td>${o.items.map(i=>`${i.qty}× ${esc(i.name)}${['U','Único'].includes(i.size)?'':' ('+esc(i.size)+')'}`).join('<br>')}</td><td>${brl(o.total_cents)}</td><td>${esc(o.pay==='WhatsApp'?'Combinado':o.pay)}${o.status==='Cancelado'?'':o.paid?'<div class="small">pago</div>':o.paid_cents?`<div class="small ${o.pay==='Fiado'?'owe':''}">parcial: falta ${brl(o.due_cents)}</div>`:`<div class="small ${o.pay==='Fiado'?'owe':''}">${o.pay==='Fiado'?'em aberto':'não pago'}</div>`}</td>
-   <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(num(o.code))}">${statusOpts(S.status,o.status)}</select></td><td class="acts2">${canReady(o)&&readyLink(o,S.cfg)?`<a class="btn mini ready" data-ready="${esc(o.code)}" href="${readyLink(o,S.cfg)}" target="_blank" rel="noopener">${readyText(o)}</a>`:''}<button class="ghost danger mini" data-delorder="${esc(o.code)}">Excluir</button></td></tr>`).join('')
+   <td><select data-st="${esc(o.code)}" aria-label="Status do pedido ${esc(num(o.code))}">${statusOpts(S.status,o.status)}</select></td><td class="acts2">${canReady(o)&&o.customer_id?`<button type="button" class="btn mini ready" data-ready="${esc(o.code)}">${readyText(o)}</button>`:''}<button class="ghost danger mini" data-delorder="${esc(o.code)}">Excluir</button></td></tr>`).join('')
    :`<tr><td colspan="8">${S.orders.length?'Nenhum pedido com esse filtro.':'Nenhum pedido ainda. Eles aparecem aqui assim que alguém compra.'}</td></tr>`;
 }
 
@@ -398,6 +398,8 @@ function chargeMsg(c,os){
     `*Total: ${brl(total)}*`,`Vencimento: ${dd(due)}. Depois disso o fiado fica bloqueado até o pagamento.`,
     ...(code?['','PIX copia e cola (já com o valor):',code]:[]),'','Depois de pagar, me manda o comprovante. Obrigado!'].join('\n');
 }
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobchat]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobchat);if(!c)return;
+  const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);b.disabled=true;if(await chatNotify(c.id,chargeMsg(c,os),'',c.name))b.textContent='Cobrado no chat ✓';else b.disabled=false});
 function renderCob(){
   const nc=nextCharge(),we=addD(nc,-5),ws=addD(we,-6);
   const rows=S.customers.map(c=>{
@@ -410,12 +412,12 @@ function renderCob(){
     <div class="cobtot"><span>Vencido <b class="owe">${brl(T('late'))}</b>${blocked?` · ${blocked} bloqueado${blocked>1?'s':''}`:''}</span><span>Cobrado, a vencer <b>${brl(T('ch'))}</b></span><span>Ainda não cobrado <b>${brl(T('open'))}</b></span></div>`;
   const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade'].filter(Boolean);
   $('cobWarn').hidden=!miss.length&&S.mail;
-  $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no WhatsApp”.'].filter(Boolean).join(' ');
+  $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no chat”.'].filter(Boolean).join(' ');
   $('cobs').innerHTML=rows.length?rows.map(r=>{
     const w=r.c.whatsapp.replace(/\D/g,''),sit=r.late?'<span class="pill bad">Vencido · bloqueado</span>':r.ch?`<span class="pill">Cobrado · vence ${dd(r.due)}</span>`:'<span class="pill">Em dia</span>';
     return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'} · ${r.c.cycle==='mensal'?'mensal':'semanal'}</div></td>
       <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(r.next)}</div>`:''}</td><td>${sit}</td>
-      <td class="acts2">${(r.late||r.ch)&&w.length>=10?`<a class="btn mini ready" href="https://wa.me/${w.length<=11?'55'+w:w}?text=${encodeURIComponent(chargeMsg(r.c,r.os))}" target="_blank" rel="noopener">Cobrar no WhatsApp</a>`:''}
+      <td class="acts2">${(r.late||r.ch)?`<button type="button" class="btn mini ready" data-cobchat="${r.c.id}">Cobrar no chat</button>`:''}
       ${(r.late||r.ch)&&r.c.email&&S.mail?`<button class="ghost mini" data-cmail="${r.c.id}">Reenviar e-mail</button>`:''}
       <a class="btn mini ghost" href="/painel/fiado?id=${r.c.id}">Ver fiado</a></td></tr>`}).join('')
     :'<tr><td colspan="6">Nenhum fiado em aberto.</td></tr>';
@@ -636,12 +638,13 @@ document.addEventListener('click',async e=>{
     catch(err){if(err.status===401)showLogin(true);toast(err.message)}
   }
 });
-// "Avisar que está pronto": o link abre o WhatsApp do cliente; aqui o status vira "Pronto para retirada".
+// "Avisar que está pronto / foi enviado": manda a mensagem no chat do site e muda o status.
 document.addEventListener('click',async e=>{
-  const a=e.target.closest('a[data-ready]');if(!a)return;
-  const o=S.orders.find(x=>x.code===a.dataset.ready);if(!o||o.status===readyStatus(o))return;
-  try{await api('/api/admin/orders',{method:'PATCH',body:{code:o.code,status:readyStatus(o)}});toast(`Pedido ${num(o.code)}: ${readyStatus(o).toLowerCase()}`);load()}
-  catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+  const a=e.target.closest('[data-ready]');if(!a)return;
+  const o=S.orders.find(x=>x.code===a.dataset.ready);if(!o)return;a.disabled=true;
+  if(!(await chatNotify(o.customer_id,readyMsg(o,S.cfg),o.code,o.name))){a.disabled=false;return}
+  if(o.status!==readyStatus(o))try{await api('/api/admin/orders',{method:'PATCH',body:{code:o.code,status:readyStatus(o)}})}catch(err){if(err.status===401)showLogin(true);toast(err.message)}
+  load();
 });
 /* ---------- cupons ---------- */
 let CUPS=[],editing='';
