@@ -98,7 +98,7 @@
     <div id="pCob" hidden>
       <div class="fiadosum" id="cobHead"></div>
       <div class="warn" id="cobWarn" hidden></div>
-      <p class="note"><b>Semanal:</b> a semana vai de sábado a sexta e a cobrança sai na quarta seguinte. <b>Mensal:</b> o mês fecha no último dia e a cobrança sai na primeira quarta depois. A cobrança sai às 8h, por e-mail, com o PIX copia e cola (quem não tem e-mail, cobre pelo chat). Escolha o fechamento de cada um na aba Clientes. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
+      <p class="note"><b>Semanal:</b> a semana vai de sábado a sexta e a cobrança sai na quarta seguinte. <b>Mensal:</b> o mês fecha no último dia e a cobrança sai na primeira quarta depois. A cobrança sai às 8h, por e-mail, com o PIX copia e cola (quem não tem e-mail, cobre pelo WhatsApp). Escolha o fechamento de cada um na aba Clientes. Vence 5 dias depois (segunda); quem passar do prazo fica com o fiado bloqueado até pagar. Para registrar um pagamento, abra “Ver fiado”.</p>
       <div style="overflow-x:auto"><table class="stack"><thead><tr><th>Revendedor</th><th>Vencido</th><th>Cobrado, a vencer</th><th>Próxima cobrança</th><th>Situação</th><th></th></tr></thead><tbody id="cobs"></tbody></table></div>
     </div>
 
@@ -399,7 +399,7 @@ function chargeMsg(c,os){
     ...(code?['','PIX copia e cola (já com o valor):',code]:[]),'','Depois de pagar, me manda o comprovante. Obrigado!'].join('\n');
 }
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobchat]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobchat);if(!c)return;
-  const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);b.disabled=true;if(await chatNotify(c.id,chargeMsg(c,os),'',c.name))b.textContent='Cobrado no chat ✓';else b.disabled=false});
+  const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);if(cobrarWhats(c,chargeMsg(c,os)))b.textContent='Cobrado ✓'});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobpaid]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobpaid);if(!c)return;
   const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0&&o.fiado.charged),tot=os.reduce((a,o)=>a+o.due_cents,0);if(!os.length)return;
   if(!confirm(`Marcar como pago o que foi cobrado de ${c.name}?\n\n${brl(tot)} · ${os.length} ${os.length===1?'pedido':'pedidos'} (${os.map(o=>num(o.code)).join(', ')}).\n\nO que ainda não foi cobrado continua em aberto.`))return;
@@ -414,14 +414,14 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobp
   b.disabled=true;try{const r=await api('/api/admin/customers/payment',{method:'POST',body:{id:c.id,amount_cents:Math.min(cents,all)}});
     const rest=Math.max(0,ch-r.used);toast(`${c.name.split(' ')[0]}: ${brl(r.used)} registrado${rest?` · falta ${brl(rest)} do cobrado`:' · cobrado quitado'}`);load()}
   catch(err){if(err.status===401)showLogin(true);toast(err.message);b.disabled=false}});
-// "Cobrar agora": antecipa a cobrança do que ainda não foi cobrado e manda o extrato no chat.
+// "Cobrar agora": antecipa a cobrança do que ainda não foi cobrado e manda o extrato no WhatsApp (com cópia no chat).
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-cobnow]');if(!b)return;const c=S.customers.find(x=>x.id===+b.dataset.cobnow);if(!c)return;
   const os=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0&&!o.fiado.charged),tot=os.reduce((a,o)=>a+o.due_cents,0);if(!os.length)return;
-  if(!confirm(`Cobrar agora ${c.name}, sem esperar a quarta?\n\n${brl(tot)} · ${os.length} ${os.length===1?'pedido':'pedidos'} (${os.map(o=>num(o.code)).join(', ')}).\nVence em 5 dias. O extrato vai no chat do site.`))return;
-  b.disabled=true;
+  if(!confirm(`Cobrar agora ${c.name}, sem esperar a quarta?\n\n${brl(tot)} · ${os.length} ${os.length===1?'pedido':'pedidos'} (${os.map(o=>num(o.code)).join(', ')}).\nVence em 5 dias. Abre o WhatsApp com o extrato (e fica uma cópia no chat do site).`))return;
+  b.disabled=true;const pre=waNumber(c.whatsapp)?window.open('about:blank','_blank'):null; // abre já no toque; o endereço vem depois
   try{await api('/api/admin/customers/charge-now',{method:'POST',body:{id:c.id}});await load();
-    const all=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);await chatNotify(c.id,chargeMsg(c,all),'',c.name)}
-  catch(err){if(err.status===401)showLogin(true);toast(err.message);b.disabled=false}});
+    const all=S.orders.filter(o=>o.customer_id===c.id&&o.fiado&&o.due_cents>0);cobrarWhats(c,chargeMsg(c,all),'',pre);toast(`Cobrança antecipada: ${c.name.split(' ')[0]}`)}
+  catch(err){pre?.close();if(err.status===401)showLogin(true);toast(err.message);b.disabled=false}});
 function renderCob(){
   const nc=nextCharge(),we=addD(nc,-5),ws=addD(we,-6);
   const rows=S.customers.map(c=>{
@@ -434,12 +434,12 @@ function renderCob(){
     <div class="cobtot"><span>Vencido <b class="owe">${brl(T('late'))}</b>${blocked?` · ${blocked} bloqueado${blocked>1?'s':''}`:''}</span><span>Cobrado, a vencer <b>${brl(T('ch'))}</b></span><span>Ainda não cobrado <b>${brl(T('open'))}</b></span></div>`;
   const miss=[!S.cfg.pix&&'chave PIX',!S.cfg.pix_name&&'nome do recebedor',!S.cfg.pix_city&&'cidade'].filter(Boolean);
   $('cobWarn').hidden=!miss.length&&S.mail;
-  $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no chat”.'].filter(Boolean).join(' ');
+  $('cobWarn').innerHTML=[miss.length?`Para o PIX copia e cola com valor, preencha em Configurações: ${miss.join(', ')}.`:'',S.mail?'':'O e-mail não está configurado: a cobrança automática de quarta não sai; use “Cobrar no WhatsApp”.'].filter(Boolean).join(' ');
   $('cobs').innerHTML=rows.length?rows.map(r=>{
     const w=r.c.whatsapp.replace(/\D/g,''),sit=r.late?'<span class="pill bad">Vencido · bloqueado</span>':r.ch?`<span class="pill">Cobrado · vence ${dd(r.due)}</span>`:'<span class="pill">Em dia</span>';
     return `<tr><td><b>${esc(r.c.name)}</b><div class="small">${esc(r.c.whatsapp)}${r.c.email?'':' · sem e-mail'} · ${r.c.cycle==='mensal'?'mensal':'semanal'}</div></td>
       <td class="${r.late?'owe':''}">${brl(r.late)}</td><td>${brl(r.ch)}</td><td>${brl(r.open)}${r.open?`<div class="small">cobra em ${dd(r.next)}</div>`:''}</td><td>${sit}</td>
-      <td class="acts2">${(r.late||r.ch)?`<button type="button" class="btn mini paidbtn" data-cobpaid="${r.c.id}">Pago</button><button type="button" class="btn mini ghost" data-cobpart="${r.c.id}">Pago parcial</button><button type="button" class="btn mini ready" data-cobchat="${r.c.id}">Cobrar no chat</button>`:''}${r.open?`<button type="button" class="btn mini ghost" data-cobnow="${r.c.id}">Cobrar agora</button>`:''}
+      <td class="acts2">${(r.late||r.ch)?`<button type="button" class="btn mini paidbtn" data-cobpaid="${r.c.id}">Pago</button><button type="button" class="btn mini ghost" data-cobpart="${r.c.id}">Pago parcial</button><button type="button" class="btn mini ready" data-cobchat="${r.c.id}">Cobrar no WhatsApp</button>`:''}${r.open?`<button type="button" class="btn mini ghost" data-cobnow="${r.c.id}">Cobrar agora</button>`:''}
       <a class="btn mini ghost" href="/painel/fiado?id=${r.c.id}">Ver fiado</a></td></tr>`}).join('')
     :'<tr><td colspan="6">Nenhum fiado em aberto.</td></tr>';
 }

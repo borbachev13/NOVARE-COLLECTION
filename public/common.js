@@ -256,3 +256,14 @@ async function chatNotify(customerId,text,orderCode='',who=''){
   try{await api('/api/admin/chat',{method:'POST',body:{id:customerId,body:text,order_code:orderCode||''}});toast(`Mandado no chat${who?' para '+String(who).split(' ')[0]:''}`);return true}
   catch(e){toast(e.message);return false}
 }
+
+/* Cobrança pelo WhatsApp do revendedor (muitos não entram no site para ver o chat).
+   Abre o WhatsApp na hora do toque (senão o navegador bloqueia) e guarda uma cópia no chat do site.
+   pre: uma aba já aberta (quando a mensagem só fica pronta depois de esperar o servidor). */
+function waNumber(w){const d=String(w||'').replace(/\D/g,'');return d.length<10?'':d.length<=11?'55'+d:d}
+function cobrarWhats(customer,text,orderCode='',pre=null){
+  const n=waNumber(customer.whatsapp),url=n?`https://wa.me/${n}?text=${encodeURIComponent(text)}`:'';
+  if(url){if(pre)pre.location.href=url;else window.open(url,'_blank','noopener')}else{pre?.close();toast('Esse cliente não tem WhatsApp válido: mandei só no chat')}
+  api('/api/admin/chat',{method:'POST',body:{id:customer.id,body:text,order_code:orderCode||''}}).catch(()=>{}); // cópia no chat
+  return !!url;
+}

@@ -45,7 +45,7 @@
           <form class="catnew" id="partForm"><label>Registrar pagamento (R$)<input id="partVal" inputmode="decimal" placeholder="Ex.: 100,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
           <button class="ghost" id="togglePaid"></button><div id="payHist"></div></section>
         <section class="card2"><h2>Cliente</h2><div id="cli"></div></section>
-        <section class="card2"><h2>Mensagem no chat</h2><p class="small">Manda a mensagem pronta no chat do site, com o cartão do pedido. “Mensagem livre” abre o chat para você escrever.</p><div class="wabtns" id="wa"></div><a class="btn ghost" id="pdChat">Abrir chat com o cliente</a></section>
+        <section class="card2"><h2>Mensagem no chat</h2><p class="small">“Lembrar do pagamento/fiado” abre o WhatsApp do cliente (cobrança) e guarda uma cópia no chat. As outras vão no chat do site, com o cartão do pedido. “Mensagem livre” abre o chat para você escrever.</p><div class="wabtns" id="wa"></div><a class="btn ghost" id="pdChat">Abrir chat com o cliente</a></section>
       </div>
     </div>
   </div>
@@ -115,6 +115,7 @@ $('readyBtn').addEventListener('click',async()=>{const b=$('readyBtn');b.disable
   if(await chatNotify(O.customer_id,readyMsg(O,S.cfg),O.code,O.name)&&O.status!==readyStatus(O))await patch({status:readyStatus(O)},`Status: ${readyStatus(O)}`);b.disabled=false});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-pdmsg]');if(!b)return;const [l,t]=window.__pdMsgs[+b.dataset.pdmsg];
   if(l==='Mensagem livre'){if(window.adminChatOpen)adminChatOpen(O.customer_id,t);return}
+  if(/^Lembrar/.test(l)){if(cobrarWhats({id:O.customer_id,whatsapp:O.whatsapp},t,O.code))b.textContent=l+' ✓';return} // cobrança: WhatsApp
   b.disabled=true;if(await chatNotify(O.customer_id,t,O.code,O.name))b.textContent=l+' ✓';b.disabled=false});
 async function patch(body,msg){
   try{await api('/api/admin/orders',{method:'PATCH',body:{code:O.code,...body}});toast(msg);await load()}

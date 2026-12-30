@@ -41,9 +41,9 @@
           <form class="catnew" id="payForm"><label>Registrar pagamento (R$)<input id="payVal" inputmode="decimal" placeholder="Ex.: 300,00" autocomplete="off"></label><button type="submit">Registrar</button></form>
           <p class="small">O valor abate do pedido mais antigo para o mais novo. Se não fechar um pedido, ele fica com pagamento parcial.</p>
           <div id="pixBox"></div>
-          <button type="button" class="btn ready" id="send">Enviar resumo no chat</button>
+          <button type="button" class="btn ready" id="send">Enviar resumo no WhatsApp</button>
           <button class="ghost" id="settle">Marcar tudo como pago</button>
-          <p class="small">“Enviar resumo no chat” manda no chat do site a lista dos pedidos em aberto, o total e o PIX copia e cola.</p>
+          <p class="small">“Enviar resumo no WhatsApp” abre o WhatsApp do cliente com a lista dos pedidos em aberto, o total e o PIX copia e cola (fica uma cópia no chat do site).</p>
         </section>
         <section class="card2"><h2>Pagamentos recebidos</h2><div id="hist"></div></section>
         <section class="card2"><h2>Já quitado</h2><div id="paid"></div></section>
@@ -92,7 +92,7 @@ function render(){
     ...open.map(o=>`• Pedido ${num(o.code)} (${date(o.created_at)}): ${o.items.map(itemTxt).join(', ')} · ${o.paid_cents?`${brl(o.total_cents)}, já pago ${brl(o.paid_cents)}, falta ${brl(o.due_cents)}`:brl(o.total_cents)}`),'',
     `*Total em aberto: ${brl(total)}*`,...(pixTotal?['','PIX copia e cola (já com o valor):',pixTotal]:S.cfg.pix?[`Para pagar por PIX, a chave é ${S.cfg.pix}.`]:[]),'Qualquer dúvida, é só chamar!'].filter((x,i,a)=>x!==''||a[i-1]!=='').join('\n');
   $('pixBox').innerHTML=pixTotal?`<div class="small"><b>PIX de ${brl(total)}</b></div>${pixQr(pixTotal)}<div class="bar"><input readonly value="${esc(pixTotal)}" aria-label="PIX copia e cola"><button class="ghost" data-copytxt="${esc(pixTotal)}">Copiar PIX</button></div>`:'';
-  $('send').hidden=!open.length;$('send').onclick=async()=>{$('send').disabled=true;if(await chatNotify(C.id,msg,'',C.name))$('send').textContent='Resumo enviado no chat ✓';$('send').disabled=false};
+  $('send').hidden=!open.length;$('send').onclick=()=>{if(cobrarWhats(C,msg))$('send').textContent='Resumo enviado ✓'};
   $('settle').hidden=!open.length;
 }
 async function act(fn,msg){try{alertMsg='';await fn();toast(alertMsg||msg);await load()}catch(e){if(e.status===401){location.href='/painel';return}toast(e.message)}}
