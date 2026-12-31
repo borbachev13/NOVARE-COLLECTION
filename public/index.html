@@ -265,7 +265,7 @@ function renderShop(){
   if(sort==='asc'&&logged())list=[...list].sort((a,b)=>a.price_cents-b.price_cents);
   if(sort==='desc'&&logged())list=[...list].sort((a,b)=>b.price_cents-a.price_cents);
   $('grid').innerHTML=list.length?list.map(p=>{const l=left(p);
-    return `<a class="card" href="/bolsa/${p.id}"><div class="pic">${cover(p,'ph')}${l?'':'<span class="tag out">Esgotado</span>'}${l&&l<=10?`<span class="tag">Últimas ${l}</span>`:''}</div>
+    return `<a class="card" href="/bolsa/${p.id}"><div class="pic">${cover(p,'ph')}${l?'':'<span class="tag out">Esgotado</span>'}${l&&l<=10?`<span class="tag">Últimas ${l}</span>`:''}${p.novo&&l?'<span class="tag novo">Novo</span>':''}</div>
     <div class="body"><h3>${esc(p.name)}</h3>${catOf(p)?`<div class="small">${esc(catOf(p).name)}</div>`:''}${p.price_cents!=null?`<div class="price">${brl(p.price_cents)}</div>`:'<div class="small lockt">Preço para cadastrados</div>'}${meter(p)}
     <span class="btn">${!l?'Esgotado':'Ver a bolsa'}</span></div></a>`}).join('')
     :`<p>${q?'Nenhuma bolsa encontrada para essa busca.':'As bolsas do próximo drop aparecem aqui em breve.'}</p>`;
@@ -292,7 +292,7 @@ function renderProduct(resetImg=true){
     <button data-add="${p.id}" ${l&&open?'':'disabled'}>${!l?'Esgotado':open?(qty>1?`Adicionar ${qty} ao carrinho`:'Adicionar ao carrinho'):'Abre no drop'}</button>${open?'':'<p class="small">A compra libera quando o drop abrir.</p>'}${logged()?`<button type="button" class="ghost" data-chatprod="${p.id}">💬 Perguntar no chat</button>`:''}`;
   }
   $('pd').innerHTML=`<div class="pd-media">${gallery}</div>
-   <div class="pd-info"><div><h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="/categoria/${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div>${priceHtml(p,true)}
+   <div class="pd-info"><div>${p.novo?'<span class="novotag">Novidade</span>':''}<h1>${esc(p.name)}</h1>${catOf(p)?`<a class="small" href="/categoria/${catOf(p).id}">${esc(catOf(p).name)}</a>`:''}</div>${priceHtml(p,true)}
    ${single?'':`<div><div class="lbl">Escolha a variação</div><div class="sizes">${p.stock.map(s=>`<button data-size="${esc(s.size)}" data-p="${p.id}" class="${sel===s.size?'on':''}" ${s.unlimited||s.qty>0?'':'disabled'} aria-pressed="${sel===s.size}">${esc(sizeName(s.size))}${!s.unlimited&&s.qty>0&&s.qty<=3?` · últimas ${s.qty}`:''}</button>`).join('')}</div></div>`}
    ${meter(p)}${buy}
    ${p.description?`<div class="desc">${esc(p.description)}</div>`:''}

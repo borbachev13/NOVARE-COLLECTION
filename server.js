@@ -128,6 +128,8 @@ CREATE TABLE IF NOT EXISTS notifs(
   add('products', 'images', "TEXT NOT NULL DEFAULT '[]'");
   add('products', 'cost_cents', 'INTEGER NOT NULL DEFAULT 0');
   add('products', 'category_id', 'INTEGER');
+  add('products', 'new_at', 'INTEGER NOT NULL DEFAULT 0');       // quando entrou na loja (etiqueta "Novo" por 30 dias)
+  add('products', 'announced_at', 'INTEGER NOT NULL DEFAULT 0'); // quando a loja avisou os revendedores
   add('stock', 'unlimited', 'INTEGER NOT NULL DEFAULT 0');   // estoque ilimitado por variação
   add('stock', 'image', "TEXT NOT NULL DEFAULT ''");          // foto da variação
   add('stock', 'sku', "TEXT NOT NULL DEFAULT ''");            // SKU da variação (só no painel)
@@ -226,6 +228,7 @@ function getProducts({ all = false, withPrice = false, withCost = false } = {}) 
     const images = parseImgs(p.images);
     return {
       id: p.id, name: p.name, category_id: p.category_id ?? null, active: !!p.active, description: p.description, images,
+      new_at: p.new_at || 0, novo: !!p.new_at && Date.now() - p.new_at < NEW_DAYS * 864e5, ...(all ? { announced_at: p.announced_at || 0 } : {}),
       price_cents: withPrice ? p.price_cents : null,
       ...(withCost ? { cost_cents: p.cost_cents } : {}),
       stock: st.all(p.id).map(s => ({ size: s.size, qty: s.unlimited ? 0 : s.qty, sold: s.sold, unlimited: !!s.unlimited, image: images.includes(s.image) ? s.image : '', ...(withPrice ? { sku: s.sku } : {}) })),
@@ -260,6 +263,7 @@ function shipDateFor(ts, cutoff = getCfg().ship_cutoff || '13:15') {
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return ymd(x); };
 const dayOf = ts => { const p = brParts(ts); return ymd(new Date(Date.UTC(p.y, p.m - 1, p.d))); };
 const CHARGE_MIN = 8 * 60; // 8h
+const NEW_DAYS = 30; // bolsa nova fica com a etiqueta "Novo" por 30 dias
 let cycleOf = null;
 function fiadoInfo(o) {
   if (o.pay !== 'Fiado' || o.status === 'Cancelado') return null;
@@ -1193,14 +1197,17 @@ const routes = {
     const out = tx(() => {
       let id = +b.id;
       if (id) {
-        if (!db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) throw new HttpError(404, 'Produto não encontrado');
+        const prev = db.prepare('SELECT active,new_at FROM products WHERE id=?').get(id);
+        if (!prev) throw new HttpError(404, 'Produto não encontrado');
         db.prepare('UPDATE products SET name=?,category_id=?,price_cents=?,cost_cents=?,active=?,description=?,images=? WHERE id=?')
           .run(name, category, price, cost, b.active === false ? 0 : 1, description, images, id);
+        // Bolsa que estava escondida e aparece na loja pela 1ª vez: começa a contar o "Novo" agora.
+        if (b.active !== false && !prev.active && !prev.new_at) db.prepare('UPDATE products SET new_at=? WHERE id=?').run(Date.now(), id);
       } else {
         // Produto novo entra no topo da vitrine.
         const pos = db.prepare('SELECT COALESCE(MIN(position),0)-1 p FROM products').get().p;
-        id = Number(db.prepare("INSERT INTO products(name,type,color,category_id,price_cents,cost_cents,position,active,description,images) VALUES(?,'tote','#888888',?,?,?,?,?,?,?)")
-          .run(name, category, price, cost, pos, b.active === false ? 0 : 1, description, images).lastInsertRowid);
+        id = Number(db.prepare("INSERT INTO products(name,type,color,category_id,price_cents,cost_cents,position,active,description,images,new_at) VALUES(?,'tote','#888888',?,?,?,?,?,?,?,?)")
+          .run(name, category, price, cost, pos, b.active === false ? 0 : 1, description, images, b.active === false ? 0 : Date.now()).lastInsertRowid);
       }
       // O SKU não pode se repetir em outra bolsa.
       for (const v of variants) if (v.sku) {
@@ -1219,6 +1226,18 @@ const routes = {
     return out;
   },
 
+  // Avisa os revendedores (no celular de quem ativou os avisos) que chegou bolsa nova.
+  'POST /api/admin/products/announce': async req => {
+    const id = Math.floor(+(await readJson(req)).id);
+    const p = db.prepare('SELECT id,name,price_cents,active FROM products WHERE id=?').get(id);
+    if (!p) throw new HttpError(404, 'Produto não encontrado');
+    if (!p.active) bad('A bolsa está escondida da loja. Marque “Mostrar na loja” antes de avisar.');
+    db.prepare('UPDATE products SET announced_at=?, new_at=CASE WHEN new_at=0 THEN ? ELSE new_at END WHERE id=?').run(Date.now(), Date.now(), id);
+    const subs = db.prepare('SELECT * FROM push_subs WHERE customer_id>0').all();
+    const people = new Set(subs.map(s => s.customer_id)).size;
+    if (subs.length) pushTo(subs, { title: `Novidade na ${getCfg().name}`, body: `${p.name} · ${brl(p.price_cents)}. Toque para ver.`, url: `/bolsa/${p.id}`, tag: `novo-${p.id}` }).catch(() => {});
+    return { ok: true, people };
+  },
   // Ordem da vitrine: recebe os ids na ordem desejada.
   'PUT /api/admin/products/order': async req => {
     const ids = (await readJson(req)).ids;

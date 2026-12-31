@@ -81,6 +81,8 @@
       <h2>Publicação</h2>
       <label class="check"><input id="active" type="checkbox" checked> Mostrar na loja</label>
       <p class="note">Desmarque para esconder a bolsa da loja sem apagar.</p>
+      <label class="check" id="annWrap"><input id="announce" type="checkbox"> Avisar os revendedores no celular ao salvar</label>
+      <p class="note" id="annInfo"></p>
     </section>
 
     <div class="savebar">
@@ -118,6 +120,11 @@ async function load(){
 }
 function fill(){
   renderCats();$('name').value=P.name;$('description').value=P.description;$('active').checked=P.active;
+  // Bolsa nova: já vem marcado para avisar os revendedores. Etiqueta "Novo" por 30 dias.
+  const d=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  $('announce').checked=!id;
+  $('annInfo').textContent=[P.new_at&&Date.now()-P.new_at<30*864e5?`Etiqueta “Novo” na loja até ${d(P.new_at+30*864e5)}.`:!id?'Bolsa nova ganha a etiqueta “Novo” na loja por 30 dias.':'',
+    P.announced_at?`Revendedores avisados em ${d(P.announced_at)}.`:'','O aviso chega no celular de quem ativou os avisos da loja.'].filter(Boolean).join(' ');
   $('price').value=P.price_cents?(P.price_cents/100).toFixed(2):'';$('cost').value=P.cost_cents?(P.cost_cents/100).toFixed(2):'';
   renderMedia();renderVars();countDesc();renderProfit();
 }
@@ -257,7 +264,10 @@ $('f').addEventListener('submit',async e=>{
   if(problem){if(problem[0])$(problem[0]).focus();return}
   saving=true;$('save').disabled=true;$('save').textContent='Salvando…';
   try{
-    await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited,image:s.image||'',sku:normSku(s.sku)}))}});
+    const saved=await api('/api/admin/products',{method:'PUT',body:{...P,id:P.id||undefined,stock:P.stock.map(s=>({size:s.size.trim(),qty:Math.max(0,Math.floor(+s.qty||0)),unlimited:!!s.unlimited,image:s.image||'',sku:normSku(s.sku)}))}});
+    if($('announce').checked&&$('active').checked){
+      try{const a=await api('/api/admin/products/announce',{method:'POST',body:{id:saved.id}});sessionStorage.setItem('annToast',a.people?`Aviso de bolsa nova enviado para ${a.people} ${a.people===1?'revendedor':'revendedores'}`:'Bolsa salva. Nenhum revendedor ativou os avisos no celular ainda.')}
+      catch(e){sessionStorage.setItem('annToast','Bolsa salva, mas o aviso não saiu: '+e.message)}}
     dirty=false;location.href='/painel#produtos';
   }catch(err){if(err.status===401){location.href='/painel';return}$('err').textContent=err.message;$('save').disabled=false;$('save').textContent='Salvar produto';saving=false}
 });

@@ -205,6 +205,7 @@ function showLogin(v){if(v){window.adminChatStop?.()}if(v&&NB.on){document.getEl
 document.addEventListener('novare:notif',e=>{if(e.detail.some(n=>n.kind==='venda'||n.kind==='cadastro')&&!(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)))load()});
 $('bkSend').onclick=async()=>{try{await api('/api/admin/backup/send',{method:'POST'});toast('Backup enviado ao painel.');load()}catch(e){toast(e.message)}};
 window.__reloadAfterLabel=()=>load();
+if(sessionStorage.getItem('annToast')){const m=sessionStorage.getItem('annToast');sessionStorage.removeItem('annToast');setTimeout(()=>toast(m),600)}
 async function load(){
   try{S=await api('/api/admin');showLogin(false);render();adminBell();if(tab==='Chat'){chatList();chatPull()}}
   catch(e){if(e.status===401)showLogin(true);else toast(e.message)}

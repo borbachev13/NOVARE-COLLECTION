@@ -763,3 +763,7 @@ p.pill.ok{justify-self:start;margin:0}
 #myPush{margin-top:16px}
 .paidbtn{background:#1f8a4c!important;border-color:#1f8a4c!important;color:#fff!important}
 .paidbtn:hover{background:#196f3d!important}
+/* etiqueta "Novo" (30 dias) */
+.tag.novo{left:auto;right:12px;background:var(--cocoa,#2a1d16);color:var(--gold3,#dcc193);border-color:var(--gold,#c49a58);font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+@media(max-width:600px){.tag.novo{right:8px}}
+.novotag{display:inline-block;margin-bottom:6px;padding:3px 10px;border-radius:2px;background:var(--cocoa,#2a1d16);color:var(--gold3,#dcc193);font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase}
